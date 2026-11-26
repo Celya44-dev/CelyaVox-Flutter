@@ -13,3 +13,21 @@ ios/Runner/GoogleService-Info.plist
 ios/Flutter/Generated.xcconfig
 ios/Flutter/Flutter.podspec
 
+# Build artifacts
+build/
+ios/build/
+.dart_tool/
+
+# Binaires et signature
+*.ipa
+*.apk
+*.aab
+*.mobileprovision
+*.jks
+*.keystore
+*.p8
+key.properties
+
+# Config locale
+android/local.properties
+
