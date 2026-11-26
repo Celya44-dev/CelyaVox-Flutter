@@ -1,0 +1,84 @@
+Launching lib/main.dart on iPhone de Jean-pierre in debug mode...
+The following plugins do not support Swift Package Manager for ios:
+  - mobile_scanner
+  - provisioning_plugin
+This will become an error in a future version of Flutter. Please contact the plugin maintainers to request Swift Package Manager adoption.
+Automatically signing iOS for device deployment using specified development team in Xcode project: FCNLM32G9C
+The following target(s) do not support arm64 architecture, which is a requirement for Apple Silicon iOS 26+ simulators:
+  - GoogleMLKit (transitive dependency of Flutter plugin mobile_scanner)
+  - MLImage
+  - MLKitBarcodeScanning (transitive dependency of Flutter plugin mobile_scanner)
+  - MLKitCommon (transitive dependency of Flutter plugin mobile_scanner)
+  - MLKitVision
+  - mobile_scanner (Flutter plugin)
+  - mobile_scanner-mobile_scanner_privacy
+
+Please contact plugin maintainers to request arm64 support to continue to be able to use the plugin on a simulator.
+Running Xcode build...                                          
+Xcode build done.                                            9,1s
+Installing and launching...                                     
+[IMPORTANT:flutter/shell/platform/darwin/graphics/FlutterDarwinContextMetalImpeller.mm(45)] Using the Impeller rendering backend (Metal).
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.10s... (attempt 1/50)
+flutter: [MAIN] Starting app...
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.20s... (attempt 2/50)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.30s... (attempt 3/50)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.40s... (attempt 4/50)
+Installing and launching...                                        16,1s
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.50s... (attempt 5/50)
+flutter: [MAIN] Platform channels initialization delay completed
+flutter: [MAIN] Logs cleared
+flutter: [MAIN] Logger initialized
+flutter: [MAIN] App start logged
+flutter: [FcmTokenManager.init] Starting...
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.60s... (attempt 6/50)
+flutter: [FcmTokenManager.init] Setting up stream...
+flutter: [FcmTokenManager.init] Done
+flutter: [MAIN] FcmTokenManager initialized
+flutter: [FcmTokenSync.init] Starting...
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.70s... (attempt 7/50)
+flutter: [FcmTokenSync.init] Getting prefs...
+flutter: [FcmTokenSync.init] ERROR: PlatformException(channel-error, Unable to establish connection on channel: "dev.flutter.pigeon.shared_preferences_foundation.LegacyUserDefaultsApi.getAll"., null, null)
+flutter: [FcmTokenSync.init] Retrying after 1 second...
+Syncing files to device iPhone de Jean-pierre...                    37ms
+
+Flutter run key commands.
+r Hot reload. 🔥🔥🔥
+R Hot restart.
+h List all available interactive commands.
+d Detach (terminate "flutter run" but leave application running).
+c Clear the screen
+q Quit (terminate the application on the device).
+
+A Dart VM Service on iPhone de Jean-pierre is available at: http://127.0.0.1:64461/ZMWKe8iThpc=/
+The Flutter DevTools debugger and profiler on iPhone de Jean-pierre is available at: http://127.0.0.1:64461/ZMWKe8iThpc=/devtools/?uri=ws://127.0.0.1:64461/ZMWKe8iThpc=/ws
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.80s... (attempt 8/50)
+flutter: [FcmTokenSync.init] Retry FAILED: PlatformException(channel-error, Unable to establish connection on channel: "dev.flutter.pigeon.shared_preferences_foundation.LegacyUserDefaultsApi.getAll"., null, null)
+flutter: [MAIN] FcmTokenSync initialized
+flutter: [MAIN] Running app...
+flutter: [VoipApp.initState] Starting initialization
+flutter: [VoipApp.initState] Observer added
+flutter: [VoipApp.initState] FcmTokenSync synced
+flutter: [VoipApp.initState] ThemeController loaded
+flutter: [VoipApp.build] Building UI
+flutter: [VoipApp.builder] Building MaterialApp
+flutter: [ProvisioningState.isProvisioned] Checking...
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 0.90s... (attempt 9/50)
+flutter: [ProvisioningState.isProvisioned] ERROR: PlatformException(channel-error, Unable to establish connection on channel: "dev.flutter.pigeon.shared_preferences_foundation.LegacyUserDefaultsApi.getAll"., null, null)
+flutter: [FcmTokenManager.getToken] ERROR on first attempt: PlatformException(channel-error, Unable to establish connection on channel: "dev.flutter.pigeon.shared_preferences_foundation.LegacyUserDefaultsApi.getAll"., null, null), retrying...
+flutter: [ThemeController] Error loading theme from prefs: PlatformException(channel-error, Unable to establish connection on channel: "dev.flutter.pigeon.shared_preferences_foundation.LegacyUserDefaultsApi.getAll"., null, null)
+flutter: [ProvisioningState.isProvisioned] Checking...
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 10/50)
+flutter: [ProvisioningState.isProvisioned] ERROR: PlatformException(channel-error, Unable to establish connection on channel: "dev.flutter.pigeon.shared_preferences_foundation.LegacyUserDefaultsApi.getAll"., null, null)
+flutter: [FcmTokenManager.getToken] ERROR on retry: PlatformException(channel-error, Unable to establish connection on channel: "dev.flutter.pigeon.shared_preferences_foundation.LegacyUserDefaultsApi.getAll"., null, null)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 11/50)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 12/50)
+flutter: [ProvisioningPage._scanQr] Permission denied on first attempt, retrying: MissingPluginException(No implementation found for method requestPermissions on channel flutter.baseflow.com/permissions/methods)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 13/50)
+flutter: [ProvisioningPage._scanQr] ERROR: MissingPluginException(No implementation found for method requestPermissions on channel flutter.baseflow.com/permissions/methods)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 14/50)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 15/50)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 16/50)
+flutter: [ProvisioningPage._scanQr] Permission denied on first attempt, retrying: MissingPluginException(No implementation found for method requestPermissions on channel flutter.baseflow.com/permissions/methods)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 17/50)
+flutter: [ProvisioningPage._scanQr] ERROR: MissingPluginException(No implementation found for method requestPermissions on channel flutter.baseflow.com/permissions/methods)
+[AppDelegate] ERROR: FlutterViewController not ready, retrying in 1.00s... (attempt 18/50)

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../ui/dialpad_page.dart';
 import '../voip/voip_engine.dart';
 import '../voip/fcm_token_sync.dart';
 import 'provisioning_channel.dart';
 import 'provisioning_state.dart';
+import '../platform/camera_permission.dart';
 
 class ProvisioningPage extends StatefulWidget {
   const ProvisioningPage({super.key});
@@ -45,7 +47,10 @@ class _ProvisioningPageState extends State<ProvisioningPage> {
       _error = null;
     });
     try {
+      print('[ProvisioningPage._submit] Starting provisioning from: $url');
       await ProvisioningChannel.startProvisioning(url);
+      print('[ProvisioningPage._submit] ✓ Provisioning completed');
+      
       await ProvisioningState.setProvisioned(true);
       await FcmTokenSync.instance.syncCachedToken();
       if (!mounted) return;
@@ -75,36 +80,74 @@ class _ProvisioningPageState extends State<ProvisioningPage> {
 
   Future<void> _scanQr() async {
     if (_submitting) return;
-    bool didScan = false;
-    final scannedValue = await showDialog<String>(
-      context: context,
-      barrierDismissible: true,
-      builder: (dialogContext) {
-        return AlertDialog(
-          contentPadding: EdgeInsets.zero,
-          content: SizedBox(
-            width: 320,
-            height: 420,
-            child: Stack(
-              children: [
-                MobileScanner(
-                  onDetect: (capture) {
-                    if (didScan) return;
-                    final barcode = capture.barcodes.firstOrNull;
-                    final value = barcode?.rawValue?.trim();
-                    if (value == null || value.isEmpty) {
-                      return;
-                    }
-                    didScan = true;
-                    Navigator.of(dialogContext).pop(value);
-                  },
-                ),
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(dialogContext).pop(),
+    
+    try {
+      print('[ProvisioningPage._scanQr] ===== START SCAN QR (NATIVE HANDLER) =====');
+      
+      // Use native iOS handler instead of permission_handler plugin
+      print('[ProvisioningPage._scanQr] Requesting camera permission via native iOS handler...');
+      final granted = await CameraPermission.requestCameraPermission();
+      
+      print('[ProvisioningPage._scanQr] Camera permission result: $granted');
+      
+      if (!granted) {
+        print('[ProvisioningPage._scanQr] ❌ Camera permission denied');
+        if (mounted) {
+          showDialog(
+            context: context,
+            builder: (dialogContext) {
+              return AlertDialog(
+                title: const Text('Camera Permission Required'),
+                content: const Text('Please enable camera access in Settings > Celyavox Flutter > Camera'),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(dialogContext);
+                      print('[ProvisioningPage._scanQr] Opening app settings');
+                      openAppSettings();
+                    },
+                    child: const Text('Open Settings'),
+                  ),
+                ],
+              );
+            },
+          );
+        }
+        return;
+      }
+      
+      print('[ProvisioningPage._scanQr] ✅ Camera permission granted, opening scanner...');
+      
+      bool didScan = false;
+      final scannedValue = await showDialog<String>(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogContext) {
+          return AlertDialog(
+            contentPadding: EdgeInsets.zero,
+            content: SizedBox(
+              width: 320,
+              height: 420,
+              child: Stack(
+                children: [
+                  MobileScanner(
+                    onDetect: (capture) {
+                      if (didScan) return;
+                      final barcode = capture.barcodes.firstOrNull;
+                      final value = barcode?.rawValue?.trim();
+                      if (value == null || value.isEmpty) {
+                        return;
+                      }
+                      didScan = true;
+                      Navigator.of(dialogContext).pop(value);
+                    },
+                  ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(dialogContext).pop(),
                   ),
                 ),
               ],
@@ -120,6 +163,14 @@ class _ProvisioningPageState extends State<ProvisioningPage> {
     }
     _urlController.text = value;
     await _submit();
+    } catch (e) {
+      print('[ProvisioningPage._scanQr] ERROR: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
   }
 
   @override

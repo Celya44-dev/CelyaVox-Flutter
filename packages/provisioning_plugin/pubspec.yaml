@@ -1,0 +1,13 @@
+name: provisioning_plugin
+description: Local Flutter provisioning plugin for iOS.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: ProvisioningPlugin

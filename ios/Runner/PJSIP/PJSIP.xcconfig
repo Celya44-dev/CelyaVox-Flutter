@@ -1,0 +1,20 @@
+// PJSIP Build Configuration for Xcode
+// Include this in Runner project build settings
+
+PJSIP_PATH = $(SRCROOT)/Runner/PJSIP
+
+// Header search paths
+PJSIP_INCLUDE_PATH = $(PJSIP_PATH)/include
+HEADER_SEARCH_PATHS = $(PJSIP_INCLUDE_PATH) $(inherited)
+
+// Library search paths
+PJSIP_LIB_PATH = $(PJSIP_PATH)/lib
+LIBRARY_SEARCH_PATHS = $(PJSIP_LIB_PATH) $(inherited)
+
+// Link flags for all PJSIP libraries
+PJSIP_LIBS = -lpj -lpjlib-util -lpjnath -lpjmedia -lpjmedia-codec -lpjmedia-audiodev -lpjsip-core -lpjsip -lpjsip-simple -lpjsip-ua -lpjsua -lpjsua2
+
+// Framework requirements
+OTHER_LDFLAGS = $(PJSIP_LIBS) -framework AVFoundation -framework CoreAudio -framework Foundation $(inherited)
+
+// Note: CoreAudio is required for iOS audio support in PJSIP

@@ -14,11 +14,29 @@ final VoipEngine voipEngine = const VoipEngine();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  print('[MAIN] Starting app...');
+  
+  // Wait for iOS platform channels to be registered by SceneDelegate
+  // shared_preferences_foundation needs extra time to initialize
+  await Future.delayed(const Duration(milliseconds: 2000));
+  print('[MAIN] Platform channels initialization delay completed');
+  
   await AppLogger.instance.clearLogs();
+  print('[MAIN] Logs cleared');
+  
   await AppLogger.instance.init();
+  print('[MAIN] Logger initialized');
+  
   await AppLogger.instance.log('App start');
+  print('[MAIN] App start logged');
+  
   await FcmTokenManager.instance.init(voipEngine);
+  print('[MAIN] FcmTokenManager initialized');
+  
   await FcmTokenSync.instance.init(voipEngine);
+  print('[MAIN] FcmTokenSync initialized');
+  
+  print('[MAIN] Running app...');
   runApp(const VoipApp());
 }
 
@@ -34,10 +52,16 @@ class _VoipAppState extends State<VoipApp> with WidgetsBindingObserver {
 
   @override
   void initState() {
+    print('[VoipApp.initState] Starting initialization');
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    print('[VoipApp.initState] Observer added');
+    
     FcmTokenSync.instance.syncCachedToken();
+    print('[VoipApp.initState] FcmTokenSync synced');
+    
     _themeController.load();
+    print('[VoipApp.initState] ThemeController loaded');
   }
 
   @override
@@ -61,11 +85,13 @@ class _VoipAppState extends State<VoipApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    print('[VoipApp.build] Building UI');
     return ThemeControllerScope(
       controller: _themeController,
       child: AnimatedBuilder(
         animation: _themeController,
         builder: (context, _) {
+          print('[VoipApp.builder] Building MaterialApp');
           return MaterialApp(
             title: 'VoIP Demo',
             theme: ThemeData(

@@ -1,0 +1,919 @@
+Launching lib/main.dart on iPhone de Jean-pierre in debug mode...
+The following plugins do not support Swift Package Manager for ios:
+  - mobile_scanner
+  - provisioning_plugin
+This will become an error in a future version of Flutter. Please contact the plugin maintainers to request Swift Package Manager adoption.
+Automatically signing iOS for device deployment using specified development team in Xcode project: FCNLM32G9C
+The following target(s) do not support arm64 architecture, which is a requirement for Apple Silicon iOS 26+ simulators:
+  - GoogleMLKit (transitive dependency of Flutter plugin mobile_scanner)
+  - MLImage
+  - MLKitBarcodeScanning (transitive dependency of Flutter plugin mobile_scanner)
+  - MLKitCommon (transitive dependency of Flutter plugin mobile_scanner)
+  - MLKitVision
+  - mobile_scanner (Flutter plugin)
+  - mobile_scanner-mobile_scanner_privacy
+
+Please contact plugin maintainers to request arm64 support to continue to be able to use the plugin on a simulator.
+Running Xcode build...                                          
+Xcode build done.                                           11,5s
+Installing and launching...                                     
+[AppDelegate] ===== APPLICATION LAUNCH START =====
+[AppDelegate] Calling super.application()...
+[AppDelegate] super.application() returned: true
+[AppDelegate] ===== PLUGIN REGISTRATION =====
+[AppDelegate] About to call GeneratedPluginRegistrant.register(with: self)...
+[IMPORTANT:flutter/shell/platform/darwin/graphics/FlutterDarwinContextMetalImpeller.mm(45)] Using the Impeller rendering backend (Metal).
+[AppDelegate] ✅ GeneratedPluginRegistrant.register() completed successfully
+[AppDelegate] ===== PLUGIN REGISTRATION END =====
+[AppDelegate] Scheduling setupVoIPPush at +0.5s...
+[AppDelegate] ===== APPLICATION LAUNCH END =====
+[SceneDelegate] scene:willConnectTo called
+[SceneDelegate] Scheduling registerVoipChannel at +0.5s...
+flutter: [MAIN] Starting app...
+[SceneDelegate] sceneDidBecomeActive
+[AppDelegate] setupVoIPPush callback fired
+[AppDelegate.setupVoIPPush] Setting up VoIP Push...
+[AppDelegate.setupVoIPPush] VoIP Push registry configured
+[SceneDelegate.registerVoipChannel] Attempting to register voip_engine channel...
+[SceneDelegate.registerVoipChannel] ✅ window and FlutterViewController found!
+[SceneDelegate.registerVoipChannel] Creating voip_engine MethodChannel...
+[PJSIPEngine] Initializing...
+[SceneDelegate.registerVoipChannel] ✅ VoIP channel 'voip_engine' registered successfully
+[SceneDelegate.registerVoipEventChannel] Attempting to register voip_events EventChannel...
+[SceneDelegate.registerVoipEventChannel] Creating voip_events EventChannel...
+[SceneDelegate.registerVoipEventChannel] ✅ VoIP events channel 'voip_events' registered successfully
+[SceneDelegate.registerCameraPermissionChannel] Registering camera permission channel...
+[SceneDelegate.registerCameraPermissionChannel] ✅ Camera permission channel registered
+[SceneDelegate.registerMicrophonePermissionChannel] Registering microphone permission channel...
+[SceneDelegate.registerMicrophonePermissionChannel] ✅ Microphone permission channel registered
+Installing and launching...                                        15,2s
+[SceneDelegate] sceneDidBecomeActive
+flutter: [MAIN] Platform channels initialization delay completed
+Syncing files to device iPhone de Jean-pierre...                
+flutter: [MAIN] Logs cleared
+flutter: [MAIN] Logger initialized
+flutter: [MAIN] App start logged
+flutter: [FcmTokenManager.init] Starting...
+Syncing files to device iPhone de Jean-pierre...                    40ms
+
+Flutter run key commands.
+r Hot reload. 🔥🔥🔥
+R Hot restart.
+h List all available interactive commands.
+d Detach (terminate "flutter run" but leave application running).
+c Clear the screen
+q Quit (terminate the application on the device).
+
+A Dart VM Service on iPhone de Jean-pierre is available at: http://127.0.0.1:54542/7BBCF1kk83Q=/
+The Flutter DevTools debugger and profiler on iPhone de Jean-pierre is available at: http://127.0.0.1:54542/7BBCF1kk83Q=/devtools/?uri=ws://127.0.0.1:54542/7BBCF1kk83Q=/ws
+[SceneDelegate.voipChannel] Method called: getFcmToken
+flutter: [FcmTokenManager.init] Setting up stream...
+flutter: [FcmTokenManager.init] Done
+flutter: [MAIN] FcmTokenManager initialized
+flutter: [FcmTokenSync.init] ===== START =====
+flutter: [FcmTokenSync.init] Waiting 1 second for plugins to initialize...
+[VoipEventStreamHandler] onListen called
+flutter: [FcmTokenSync.init] 1 second delay completed
+flutter: [FcmTokenSync.init] Calling SharedPreferences.getInstance()...
+flutter: [FcmTokenSync.init] ✅ SharedPreferences.getInstance() succeeded!
+flutter: [FcmTokenSync.init] Removing legacy keys...
+flutter: [FcmTokenSync.init] Setting up stream...
+flutter: [FcmTokenSync.init] ===== SUCCESS =====
+flutter: [MAIN] FcmTokenSync initialized
+flutter: [MAIN] Running app...
+flutter: [VoipApp.initState] Starting initialization
+flutter: [VoipApp.initState] Observer added
+flutter: [VoipApp.initState] FcmTokenSync synced
+flutter: [VoipApp.initState] ThemeController loaded
+flutter: [VoipApp.build] Building UI
+flutter: [VoipApp.builder] Building MaterialApp
+flutter: [ProvisioningState.isProvisioned] Checking...
+flutter: [ProvisioningState.isProvisioned] Result: false
+flutter: [ProvisioningState.isProvisioned] Checking...
+flutter: [ProvisioningState.isProvisioned] Result: false
+[SceneDelegate.voipChannel] Method called: getFcmToken
+flutter: [ProvisioningPage._scanQr] ===== START SCAN QR (NATIVE HANDLER) =====
+flutter: [ProvisioningPage._scanQr] Requesting camera permission via native iOS handler...
+flutter: [CameraPermission] Requesting camera permission via native channel...
+[SceneDelegate.cameraPermissionChannel] Method called: requestCameraPermission
+[SceneDelegate.requestCameraPermissionNative] Requesting camera permission...
+[SceneDelegate.voipChannel] Method called: unregister
+[SipAccountManager] Unregistering...
+[PJSIPEngine] Unregistering...
+[PJSIPEngine] ❌ Engine not initialized
+[ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Exception: VoIP method "unregister" failed: VoIP operation failed: Failed to unregister
+#0      VoipEngine._invoke (package:celyavox_flutter/voip/voip_engine.dart:88:7)
+<asynchronous suspension>
+[SceneDelegate.requestCameraPermissionNative] Camera permission result: true
+flutter: [CameraPermission] Request result: true
+flutter: [ProvisioningPage._scanQr] Camera permission result: true
+flutter: [ProvisioningPage._scanQr] ✅ Camera permission granted, opening scanner...
+INFO: Initialized TensorFlow Lite runtime.
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+[SceneDelegate] sceneDidBecomeActive
+[SceneDelegate.voipChannel] Method called: registerProvisioned
+[handleRegisterProvisioned] ===== START =====
+[handleRegisterProvisioned] Fetching username...
+[handleRegisterProvisioned] ❌ username is nil
+[ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Exception: VoIP method "registerProvisioned" failed: VoIP operation failed: No provisioning data available (username)
+#0      VoipEngine._invoke (package:celyavox_flutter/voip/voip_engine.dart:88:7)
+<asynchronous suspension>
+flutter: [ProvisioningPage._submit] Starting provisioning from: https://freepbx17-dev.celya.fr:8217/provisioning/celyavox_ext_6a617462293fd529bc2d2d52c65c03327a3fb67e.xml
+[Provisioning] Starting from: https://freepbx17-dev.celya.fr:8217/provisioning/celyavox_ext_6a617462293fd529bc2d2d52c65c03327a3fb67e.xml
+[ProvisioningManager.start] XML string length: 6257 characters
+[ProvisioningManager.start] XML has config element: true
+[ProvisioningManager.start] XML has closing tag: true
+[ProvisioningManager.start] XML contains approximately 41 entry elements
+[ProvisioningManager.start] Parsing XML...
+[ProvisioningManager.start] ✓ XML parsed successfully
+[ProvisioningManager.start] Storing configuration...
+[ProvisioningManager.start] ✓ Configuration stored
+[ProvisioningManager.start] Configuring SIP...
+[SipAccountManager] Configuring: 112@freepbx17-dev.celya.fr
+[ProvisioningManager.start] ✓ SIP configured
+[ProvisioningManager.start] ✓ Marked as provisioned
+[ProvisioningManager.start] ===== SUCCESS =====
+[Provisioning] ✓ Success
+flutter: [ProvisioningPage._submit] ✓ Provisioning completed
+flutter: [ProvisioningState.setProvisioned] Set to true
+flutter: >>> _loadSavedContacts START
+flutter: >>> _listenPresenceEvents: Starting listener
+flutter: >>> _loadSavedContacts START
+flutter: >>> _listenPresenceEvents: Starting listener
+flutter: >>> Loaded 0 saved contacts
+flutter: >>> _loadSavedContacts DONE
+flutter: >>> Loaded 0 saved contacts
+flutter: >>> _loadSavedContacts DONE
+[SceneDelegate.voipChannel] Method called: registerProvisioned
+[SceneDelegate.voipChannel] Method called: registerProvisioned
+[handleRegisterProvisioned] ===== START =====
+[handleRegisterProvisioned] Fetching username...
+[handleRegisterProvisioned] ✓ username: 112
+[handleRegisterProvisioned] Fetching password...
+[handleRegisterProvisioned] ✓ password: ****
+[handleRegisterProvisioned] Fetching domain...
+[handleRegisterProvisioned] ✓ domain: freepbx17-dev.celya.fr
+[handleRegisterProvisioned] Fetching proxy...
+[handleRegisterProvisioned] ⚠️ proxy is nil (optional)
+[handleRegisterProvisioned] Creating SipAccountConfig without proxy
+[SipAccountManager] Configuring account: 112@freepbx17-dev.celya.fr
+[SipAccountManager] Initializing PJSIP Engine...
+[PJSIPEngine] Starting initialization...
+19:29:38.683         os_core_unix.c !pjlib 2.9 for POSIX initialized
+19:29:38.684         sip_endpoint.c  .Creating endpoint instance...
+19:29:38.684                  pjlib  .select() I/O Queue created (0x1128e2028)
+19:29:38.684         sip_endpoint.c  .Module "mod-msg-print" registered
+19:29:38.684        sip_transport.c  .Transport manager created.
+19:29:38.684           pjsua_core.c  .PJSUA state changed: NULL --> CREATED
+19:29:38.684         sip_endpoint.c  .Module "mod-pjsua-log" registered
+19:29:38.684         sip_endpoint.c  .Module "mod-tsx-layer" registered
+19:29:38.684         sip_endpoint.c  .Module "mod-stateful-util" registered
+19:29:38.684         sip_endpoint.c  .Module "mod-ua" registered
+19:29:38.685         sip_endpoint.c  .Module "mod-100rel" registered
+19:29:38.685         sip_endpoint.c  .Module "mod-pjsua" registered
+19:29:38.685         sip_endpoint.c  .Module "mod-invite" registered
+19:29:38.957        coreaudio_dev.c  .. dev_id 0: iPhone IO device  (in=1, out=1) 8000Hz
+19:29:38.957        coreaudio_dev.c  ..core audio initialized
+19:29:38.959                  pjlib  ..select() I/O Queue created (0x129298028)
+19:29:38.967            pjsua_vid.c  ..Initializing video subsystem..
+19:29:38.967          vid_toolbox.m  ...Video Toolbox codec initialized
+19:29:38.967           opengl_dev.c  ...OpenGL device initialized
+19:29:38.989           darwin_dev.m  ...Darwin video initialized with 3 devices:
+19:29:38.989           darwin_dev.m  ... 0: [Renderer] iOS - UIView
+19:29:38.989           darwin_dev.m  ... 1: [Capturer] AVF - Front Camera
+19:29:38.989           darwin_dev.m  ... 2: [Capturer] AVF - Back Camera
+19:29:38.989         colorbar_dev.c  ...Colorbar video src initialized with 2 device(s):
+19:29:38.989         colorbar_dev.c  ... 0: Colorbar generator
+19:29:38.989         colorbar_dev.c  ... 1: Colorbar-active
+19:29:38.989         sip_endpoint.c  .Module "mod-evsub" registered
+19:29:38.989         sip_endpoint.c  .Module "mod-presence" registered
+19:29:38.989         sip_endpoint.c  .Module "mod-mwi" registered
+19:29:38.989         sip_endpoint.c  .Module "mod-refer" registered
+19:29:38.989         sip_endpoint.c  .Module "mod-pjsua-pres" registered
+19:29:38.989         sip_endpoint.c  .Module "mod-pjsua-im" registered
+19:29:38.989         sip_endpoint.c  .Module "mod-pjsua-options" registered
+19:29:38.989           pjsua_core.c  .1 SIP worker threads created
+19:29:38.989           pjsua_core.c  .pjsua version 2.9 for iOS-26.6.2/arm-iPhone15,4/iOS-SDK initialized
+19:29:38.989           pjsua_core.c  .PJSUA state changed: CREATED --> INIT
+19:29:38.989           pjsua_core.c  PJSUA state changed: INIT --> STARTING
+19:29:38.989         sip_endpoint.c  .Module "mod-unsolicited-mwi" registered
+19:29:38.989           pjsua_core.c  .PJSUA state changed: STARTING --> RUNNING
+19:29:38.989           pjsua_core.c  SIP UDP socket reachable at 192.168.1.72:5060
+19:29:38.989         udp0x1292b4a00  SIP UDP transport started, published address is 192.168.1.72:5060
+[PJSIPEngine] ✓ Engine initialized successfully
+[PJSIPEngine] Registering: 112@freepbx17-dev.celya.fr
+19:29:38.989            pjsua_acc.c  Adding account: id=sip:112@freepbx17-dev.celya.fr
+19:29:38.989            pjsua_acc.c  .Account sip:112@freepbx17-dev.celya.fr added with id 0
+19:29:38.989            pjsua_acc.c  .Acc 0: setting registration..
+19:29:38.994           pjsua_core.c  ...TX 509 bytes Request msg REGISTER/cseq=45228 (tdta0x1292aa0a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjqXuVDXGT6L-CdWsrBUkPNdEcs-roaSfZ
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=8XhMHxrFBzg7eTkKgxIFmQJ9iJ5qhwUH
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+CSeq: 45228 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 300
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Content-Length:  0
+--end msg--
+19:29:38.994            pjsua_acc.c  ..Acc 0: Registration sent
+[PJSIPEngine] ✓ Account registered successfully
+[SipAccountManager] ✓ Account configured and registered
+[handleRegisterProvisioned] ===== SUCCESS =====
+[handleRegisterProvisioned] ===== START =====
+[handleRegisterProvisioned] Fetching username...
+[handleRegisterProvisioned] ✓ username: 112
+[handleRegisterProvisioned] Fetching password...
+[handleRegisterProvisioned] ✓ password: ****
+[handleRegisterProvisioned] Fetching domain...
+[handleRegisterProvisioned] ✓ domain: freepbx17-dev.celya.fr
+[handleRegisterProvisioned] Fetching proxy...
+[handleRegisterProvisioned] ⚠️ proxy is nil (optional)
+[handleRegisterProvisioned] Creating SipAccountConfig without proxy
+[SipAccountManager] Configuring account: 112@freepbx17-dev.celya.fr
+[SipAccountManager] Initializing PJSIP Engine...
+[PJSIPEngine] Already initialized
+[PJSIPEngine] Registering: 112@freepbx17-dev.celya.fr
+[PJSIPEngine] ⚠️ Already registered to 112@freepbx17-dev.celya.fr, skipping duplicate registration
+[SipAccountManager] ✓ Account configured and registered
+[handleRegisterProvisioned] ===== SUCCESS =====
+19:29:39.014           pjsua_core.c  .RX 569 bytes Response msg 401/REGISTER/cseq=45228 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 401 Unauthorized
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjqXuVDXGT6L-CdWsrBUkPNdEcs-roaSfZ
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+From: <sip:112@freepbx17-dev.celya.fr>;tag=8XhMHxrFBzg7eTkKgxIFmQJ9iJ5qhwUH
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPjqXuVDXGT6L-CdWsrBUkPNdEcs-roaSfZ
+CSeq: 45228 REGISTER
+WWW-Authenticate: Digest realm="asterisk",nonce="1791134978/926091c543b35420f57977eb24b9f98a",opaque="19d0a7bf30468f61",algorithm=MD5,qop="auth"
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:39.014           pjsua_core.c  ....TX 805 bytes Request msg REGISTER/cseq=45229 (tdta0x1292aa0a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjSXxf-YdNGaricMiQZQ1uNPSf-iGWPHza
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=8XhMHxrFBzg7eTkKgxIFmQJ9iJ5qhwUH
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+CSeq: 45229 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 300
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Authorization: Digest username="112", realm="asterisk", nonce="1791134978/926091c543b35420f57977eb24b9f98a", uri="sip:freepbx17-dev.celya.fr", response="053a9ae5c98fca5817b7c731b148000b", algorithm=MD5, cnonce="dWaoFXuGr-F3j6VOLP.seQgvQd9Xd-e6", opaque="19d0a7bf30468f61", qop=auth, nc=00000001
+Content-Length:  0
+--end msg--
+19:29:39.029           pjsua_core.c  .RX 517 bytes Response msg 200/REGISTER/cseq=45229 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjSXxf-YdNGaricMiQZQ1uNPSf-iGWPHza
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+From: <sip:112@freepbx17-dev.celya.fr>;tag=8XhMHxrFBzg7eTkKgxIFmQJ9iJ5qhwUH
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPjSXxf-YdNGaricMiQZQ1uNPSf-iGWPHza
+CSeq: 45229 REGISTER
+Date: Sun, 04 Oct 2026 17:29:39 GMT
+Contact: <sip:112@192.168.1.72:5060;ob>;expires=299
+Expires: 300
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:39.029            pjsua_acc.c  ....SIP outbound status for acc 0 is not active
+19:29:39.029            pjsua_acc.c  ....sip:112@freepbx17-dev.celya.fr: registration success, status=200 (OK), will re-register in 299 seconds
+19:29:39.029            pjsua_acc.c  ....Keep-alive timer started for acc 0, destination:185.222.91.44:5060:15, interval:100627544s
+19:29:39.029           pjsua_core.c  .RX 441 bytes Request msg OPTIONS/cseq=37162 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+OPTIONS sip:112@192.168.1.72:5060;ob SIP/2.0
+Via: SIP/2.0/UDP 185.222.91.44:5060;rport;branch=z9hG4bKPj6ed04ba3-18d0-4f66-b794-9968a7d75888
+From: <sip:112@freepbx17-dev.celya.fr>;tag=34c1aca0-3d35-449d-8ab9-09800760539d
+To: <sip:112@192.168.1.72:5060;ob>
+Contact: <sip:112@185.222.91.44:5060>
+Call-ID: a97e21b4-f249-4081-8cd1-9c08b53e94d2
+CSeq: 37162 OPTIONS
+Max-Forwards: 70
+User-Agent: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:39.030           pjsua_core.c  .TX 765 bytes Response msg 200/OPTIONS/cseq=37162 (tdta0x1292b80a8) to UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 185.222.91.44:5060;rport=5060;received=185.222.91.44;branch=z9hG4bKPj6ed04ba3-18d0-4f66-b794-9968a7d75888
+Call-ID: a97e21b4-f249-4081-8cd1-9c08b53e94d2
+From: <sip:112@freepbx17-dev.celya.fr>;tag=34c1aca0-3d35-449d-8ab9-09800760539d
+To: <sip:112@192.168.1.72;ob>;tag=z9hG4bKPj6ed04ba3-18d0-4f66-b794-9968a7d75888
+CSeq: 37162 OPTIONS
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Accept: application/sdp, application/pidf+xml, application/xpidf+xml, application/simple-message-summary, message/sipfrag;version=2.0, application/im-iscomposing+xml, text/plain
+Supported: replaces, 100rel, timer, norefersub
+Allow-Events: presence, message-summary, refer
+Content-Length:  0
+--end msg--
+[SceneDelegate.voipChannel] Method called: getFcmToken
+flutter: [Dialpad] Requesting microphone permission via native channel...
+flutter: [MicrophonePermission] Requesting microphone permission via native channel...
+[SceneDelegate.microphonePermissionChannel] Method called: requestMicrophonePermission
+[SceneDelegate.requestMicrophonePermissionNative] Requesting microphone permission...
+[SceneDelegate.voipChannel] Method called: unregister
+[SipAccountManager] Unregistering...
+[PJSIPEngine] Unregistering...
+19:29:44.200            pjsua_acc.c !Acc 0: setting unregistration..
+19:29:44.202           pjsua_core.c  ..TX 409 bytes Request msg REGISTER/cseq=45230 (tdta0x1292ba0a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjroGXunFrzxHnaYF1PhnJ6HjTSErter9G
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=vw9RhTgWKSeCfWvjh5gbsDNqgRPgWvKP
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+CSeq: 45230 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 0
+Content-Length:  0
+--end msg--
+19:29:44.202            pjsua_acc.c  .Acc 0: Unregistration sent
+[PJSIPEngine] ✓ Unregistration sent
+19:29:44.223           pjsua_core.c  .RX 569 bytes Response msg 401/REGISTER/cseq=45230 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 401 Unauthorized
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjroGXunFrzxHnaYF1PhnJ6HjTSErter9G
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+From: <sip:112@freepbx17-dev.celya.fr>;tag=vw9RhTgWKSeCfWvjh5gbsDNqgRPgWvKP
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPjroGXunFrzxHnaYF1PhnJ6HjTSErter9G
+CSeq: 45230 REGISTER
+WWW-Authenticate: Digest realm="asterisk",nonce="1791134984/552be3eea5b896412fa97c45ff84380a",opaque="66c3011f760a2d2e",algorithm=MD5,qop="auth"
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:44.223           pjsua_core.c  ....TX 705 bytes Request msg REGISTER/cseq=45231 (tdta0x1292ba0a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPj4popPO1.4UwSvBJqoys3.W.tHm4HH5iI
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=vw9RhTgWKSeCfWvjh5gbsDNqgRPgWvKP
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+CSeq: 45231 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 0
+Authorization: Digest username="112", realm="asterisk", nonce="1791134984/552be3eea5b896412fa97c45ff84380a", uri="sip:freepbx17-dev.celya.fr", response="0a700d571a98b80916fa0662616ca401", algorithm=MD5, cnonce="dWaoFXuGr-F3j6VOLP.seQgvQd9Xd-e6", opaque="66c3011f760a2d2e", qop=auth, nc=00000001
+Content-Length:  0
+--end msg--
+19:29:44.238           pjsua_core.c  .RX 462 bytes Response msg 200/REGISTER/cseq=45231 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPj4popPO1.4UwSvBJqoys3.W.tHm4HH5iI
+Call-ID: NgYed-Hgib4WmNtnlQ431cNq6MkIoW7p
+From: <sip:112@freepbx17-dev.celya.fr>;tag=vw9RhTgWKSeCfWvjh5gbsDNqgRPgWvKP
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPj4popPO1.4UwSvBJqoys3.W.tHm4HH5iI
+CSeq: 45231 REGISTER
+Date: Sun, 04 Oct 2026 17:29:44 GMT
+Expires: 0
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:44.239            pjsua_acc.c  ....sip:112@freepbx17-dev.celya.fr: unregistration success
+[SceneDelegate.requestMicrophonePermissionNative] Microphone permission result: true
+flutter: [MicrophonePermission] Request result: true
+flutter: [Dialpad] Microphone permission granted, refreshing audio...
+[SceneDelegate.voipChannel] Method called: refreshAudio
+[SipAccountManager] Refreshing audio...
+[PJSIPEngine] Refreshing audio devices...
+19:29:46.177            pjsua_aud.c !Set sound device: capture=-1, playback=-2
+19:29:46.177            pjsua_aud.c  .Opening sound device (speaker + mic) PCM@16000/1/20ms
+19:29:46.177        coreaudio_dev.c  ..Using VoiceProcessingIO audio unit
+19:29:46.739        coreaudio_dev.c  ..core audio stream started
+[PJSIPRefreshAudio] Audio devices refreshed successfully
+[PJSIPEngine] ✓ Audio devices refreshed
+[SceneDelegate] sceneDidBecomeActive
+[SceneDelegate.voipChannel] Method called: makeCall
+[SceneDelegate.voipChannel] Method called: registerProvisioned
+[SipAccountManager] Making call to: *43@freepbx17-dev.celya.fr
+[PJSIPEngine] Making call to: *43@freepbx17-dev.celya.fr
+19:29:46.744           pjsua_call.c  Making call with acc #0 to sip:*43@freepbx17-dev.celya.fr
+19:29:46.744          pjsua_media.c  .Call 0: initializing media..
+19:29:46.744          pjsua_media.c  ..RTP socket reachable at 192.168.1.72:4000
+19:29:46.744          pjsua_media.c  ..RTCP socket reachable at 192.168.1.72:4001
+19:29:46.745          pjsua_media.c  ..RTP socket reachable at 192.168.1.72:4002
+19:29:46.745          pjsua_media.c  ..RTCP socket reachable at 192.168.1.72:4003
+19:29:46.745          pjsua_media.c  ..Media index 0 selected for audio call 0
+19:29:46.754         os_core_unix.c  Info: possibly re-registering existing thread
+19:29:46.757         tsx0x12924b0a8  ....Temporary failure in sending Request msg INVITE/cseq=31483 (tdta0x1292ab0a8), will try next server: Unsupported transport (PJSIP_EUNSUPTRANSPORT)
+19:29:46.757           pjsua_core.c  ....TX 1412 bytes Request msg INVITE/cseq=31483 (tdta0x1292ab0a8) to UDP 185.222.91.44:5060:
+INVITE sip:*43@freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjfp.4sjJPXNx0LmOiDIQXkvrhxZ5KTL32
+Max-Forwards: 70
+From: sip:112@freepbx17-dev.celya.fr;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: sip:*43@freepbx17-dev.celya.fr
+Contact: <sip:112@192.168.1.72:5060;ob>
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+CSeq: 31483 INVITE
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Supported: replaces, 100rel, timer, norefersub
+Session-Expires: 1800
+Min-SE: 90
+Content-Type: application/sdp
+Content-Length:   804
+v=0
+o=- 4000123786 4000123786 IN IP4 192.168.1.72
+s=pjmedia
+b=AS:386
+t=0 0
+a=X-nat:0
+m=audio 4000 RTP/AVP 98 97 99 104 3 0 8 9 120 96
+c=IN IP4 192.168.1.72
+b=TIAS:96000
+a=rtcp:4001 IN IP4 192.168.1.72
+a=sendrecv
+a=rtpmap:98 speex/16000
+a=rtpmap:97 speex/8000
+a=rtpmap:99 speex/32000
+a=rtpmap:104 iLBC/8000
+a=fmtp:104 mode=30
+a=rtpmap:3 GSM/8000
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:9 G722/8000
+a=rtpmap:120 opus/48000/2
+a=fmtp:120 useinbandfec=1
+a=rtpmap:96 telephone-event/8000
+a=fmtp:96 0-16
+a=ssrc:236094731 cname:53fb846d25b33b2e
+m=video 4002 RTP/AVP 97
+c=IN IP4 192.168.1.72
+b=TIAS:256000
+a=rtcp:4003 IN IP4 192.168.1.72
+a=sendrecv
+a=rtpmap:97 H264/90000
+a=fmtp:97 profile-level-id=42e01e; packetization-mode=1
+a=ssrc:1641847908 cname:53fb846d25b33b2e
+--end msg--
+[PJSIPEngine] ✓ Call initiated, call ID: 0
+[handleRegisterProvisioned] ===== START =====
+[handleRegisterProvisioned] Fetching username...
+[handleRegisterProvisioned] ✓ username: 112
+[handleRegisterProvisioned] Fetching password...
+[handleRegisterProvisioned] ✓ password: ****
+[handleRegisterProvisioned] Fetching domain...
+[handleRegisterProvisioned] ✓ domain: freepbx17-dev.celya.fr
+[handleRegisterProvisioned] Fetching proxy...
+[handleRegisterProvisioned] ⚠️ proxy is nil (optional)
+[handleRegisterProvisioned] Creating SipAccountConfig without proxy
+[SipAccountManager] Configuring account: 112@freepbx17-dev.celya.fr
+[SipAccountManager] Initializing PJSIP Engine...
+[PJSIPEngine] Already initialized
+[PJSIPEngine] Registering: 112@freepbx17-dev.celya.fr
+19:29:46.757            pjsua_acc.c  Adding account: id=sip:112@freepbx17-dev.celya.fr
+19:29:46.757            pjsua_acc.c  .Account sip:112@freepbx17-dev.celya.fr added with id 1
+19:29:46.757            pjsua_acc.c  .Acc 1: setting registration..
+19:29:46.759           pjsua_core.c  ...TX 509 bytes Request msg REGISTER/cseq=41496 (tdta0x1323860a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjEzRCm.LZQ4hCAf7Mn3.wCKI33Dh7c02Q
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=A436wYmylex1v-Deou8huUnFA0A08tkG
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+CSeq: 41496 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 300
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Content-Length:  0
+--end msg--
+19:29:46.759            pjsua_acc.c  ..Acc 1: Registration sent
+[PJSIPEngine] ✓ Account registered successfully
+[SipAccountManager] ✓ Account configured and registered
+[handleRegisterProvisioned] ===== SUCCESS =====
+flutter: [MicrophonePermission] Requesting microphone permission via native channel...
+19:29:46.970           pjsua_core.c  .RX 567 bytes Response msg 401/INVITE/cseq=31483 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 401 Unauthorized
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjfp.4sjJPXNx0LmOiDIQXkvrhxZ5KTL32
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+From: <sip:112@freepbx17-dev.celya.fr>;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: <sip:*43@freepbx17-dev.celya.fr>;tag=z9hG4bKPjfp.4sjJPXNx0LmOiDIQXkvrhxZ5KTL32
+CSeq: 31483 INVITE
+WWW-Authenticate: Digest realm="asterisk",nonce="1791134986/0952be7050ee1d4767a2bdaedeb0c189",opaque="7eebda24167cee1c",algorithm=MD5,qop="auth"
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:46.970           pjsua_core.c  ..TX 392 bytes Request msg ACK/cseq=31483 (tdta0x13238c0a8) to UDP 185.222.91.44:5060:
+ACK sip:*43@freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjfp.4sjJPXNx0LmOiDIQXkvrhxZ5KTL32
+Max-Forwards: 70
+From: sip:112@freepbx17-dev.celya.fr;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: sip:*43@freepbx17-dev.celya.fr;tag=z9hG4bKPjfp.4sjJPXNx0LmOiDIQXkvrhxZ5KTL32
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+CSeq: 31483 ACK
+Content-Length:  0
+--end msg--
+19:29:46.970           pjsua_core.c  .......TX 1712 bytes Request msg INVITE/cseq=31484 (tdta0x1292ab0a8) to UDP 185.222.91.44:5060:
+INVITE sip:*43@freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjsbcBwdN9rL.fQcCTawVMWtbP2a.dG6vf
+Max-Forwards: 70
+From: sip:112@freepbx17-dev.celya.fr;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: sip:*43@freepbx17-dev.celya.fr
+Contact: <sip:112@192.168.1.72:5060;ob>
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+CSeq: 31484 INVITE
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Supported: replaces, 100rel, timer, norefersub
+Session-Expires: 1800
+Min-SE: 90
+Authorization: Digest username="112", realm="asterisk", nonce="1791134986/0952be7050ee1d4767a2bdaedeb0c189", uri="sip:*43@freepbx17-dev.celya.fr", response="c4d1dcbe993d46a81a2485d122ee79d7", algorithm=MD5, cnonce="6ArvBNNeKbT9dKJR8KRBybdBqWReIR5v", opaque="7eebda24167cee1c", qop=auth, nc=00000001
+Content-Type: application/sdp
+Content-Length:   804
+v=0
+o=- 4000123786 4000123786 IN IP4 192.168.1.72
+s=pjmedia
+b=AS:386
+t=0 0
+a=X-nat:0
+m=audio 4000 RTP/AVP 98 97 99 104 3 0 8 9 120 96
+c=IN IP4 192.168.1.72
+b=TIAS:96000
+a=rtcp:4001 IN IP4 192.168.1.72
+a=sendrecv
+a=rtpmap:98 speex/16000
+a=rtpmap:97 speex/8000
+a=rtpmap:99 speex/32000
+a=rtpmap:104 iLBC/8000
+a=fmtp:104 mode=30
+a=rtpmap:3 GSM/8000
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:9 G722/8000
+a=rtpmap:120 opus/48000/2
+a=fmtp:120 useinbandfec=1
+a=rtpmap:96 telephone-event/8000
+a=fmtp:96 0-16
+a=ssrc:236094731 cname:53fb846d25b33b2e
+m=video 4002 RTP/AVP 97
+c=IN IP4 192.168.1.72
+b=TIAS:256000
+a=rtcp:4003 IN IP4 192.168.1.72
+a=sendrecv
+a=rtpmap:97 H264/90000
+a=fmtp:97 profile-level-id=42e01e; packetization-mode=1
+a=ssrc:1641847908 cname:53fb846d25b33b2e
+--end msg--
+19:29:46.971           pjsua_core.c  .RX 569 bytes Response msg 401/REGISTER/cseq=41496 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 401 Unauthorized
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjEzRCm.LZQ4hCAf7Mn3.wCKI33Dh7c02Q
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+From: <sip:112@freepbx17-dev.celya.fr>;tag=A436wYmylex1v-Deou8huUnFA0A08tkG
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPjEzRCm.LZQ4hCAf7Mn3.wCKI33Dh7c02Q
+CSeq: 41496 REGISTER
+WWW-Authenticate: Digest realm="asterisk",nonce="1791134986/0952be7050ee1d4767a2bdaedeb0c189",opaque="4185e9a964fd1d8e",algorithm=MD5,qop="auth"
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:46.971           pjsua_core.c  ....TX 805 bytes Request msg REGISTER/cseq=41497 (tdta0x1323860a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjQsxOBJj7gx1fufWl6rZswUtgS7B76VJx
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=A436wYmylex1v-Deou8huUnFA0A08tkG
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+CSeq: 41497 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 300
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Authorization: Digest username="112", realm="asterisk", nonce="1791134986/0952be7050ee1d4767a2bdaedeb0c189", uri="sip:freepbx17-dev.celya.fr", response="c875a6029dffbed355a310495014433e", algorithm=MD5, cnonce="fYXD4yw1ziVUYOQfqDDDzScACCilwEeb", opaque="4185e9a964fd1d8e", qop=auth, nc=00000001
+Content-Length:  0
+--end msg--
+19:29:47.004           pjsua_core.c  .RX 369 bytes Response msg 100/INVITE/cseq=31484 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 100 Trying
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjsbcBwdN9rL.fQcCTawVMWtbP2a.dG6vf
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+From: <sip:112@freepbx17-dev.celya.fr>;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: <sip:*43@freepbx17-dev.celya.fr>
+CSeq: 31484 INVITE
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+[SceneDelegate.microphonePermissionChannel] Method called: requestMicrophonePermission
+[SceneDelegate.requestMicrophonePermissionNative] Requesting microphone permission...
+[SceneDelegate.requestMicrophonePermissionNative] Microphone permission result: true
+[SceneDelegate.voipChannel] Method called: isBluetoothAvailable
+flutter: [MicrophonePermission] Request result: true
+[SceneDelegate.voipChannel] Method called: refreshAudio
+[SipAccountManager] Refreshing audio...
+[PJSIPEngine] Refreshing audio devices...
+19:29:47.009            pjsua_aud.c !Set sound device: capture=-1, playback=-2
+19:29:47.009            pjsua_aud.c  .No changes in capture and playback devices
+[PJSIPRefreshAudio] Audio devices refreshed successfully
+[PJSIPEngine] ✓ Audio devices refreshed
+19:29:47.036           pjsua_core.c  .RX 517 bytes Response msg 200/REGISTER/cseq=41497 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjQsxOBJj7gx1fufWl6rZswUtgS7B76VJx
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+From: <sip:112@freepbx17-dev.celya.fr>;tag=A436wYmylex1v-Deou8huUnFA0A08tkG
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPjQsxOBJj7gx1fufWl6rZswUtgS7B76VJx
+CSeq: 41497 REGISTER
+Date: Sun, 04 Oct 2026 17:29:47 GMT
+Contact: <sip:112@192.168.1.72:5060;ob>;expires=299
+Expires: 300
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:47.036            pjsua_acc.c  ....SIP outbound status for acc 1 is not active
+19:29:47.036            pjsua_acc.c  ....sip:112@freepbx17-dev.celya.fr: registration success, status=200 (OK), will re-register in 299 seconds
+19:29:47.036            pjsua_acc.c  ....Keep-alive timer started for acc 1, destination:185.222.91.44:5060:15, interval:100627544s
+19:29:47.037           pjsua_core.c  .RX 440 bytes Request msg OPTIONS/cseq=3406 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+OPTIONS sip:112@192.168.1.72:5060;ob SIP/2.0
+Via: SIP/2.0/UDP 185.222.91.44:5060;rport;branch=z9hG4bKPjbcf01a4c-cd71-4c51-8228-acec950b85e4
+From: <sip:112@freepbx17-dev.celya.fr>;tag=bb2e4e4c-0f09-42a2-b06c-a99d634b40e3
+To: <sip:112@192.168.1.72:5060;ob>
+Contact: <sip:112@185.222.91.44:5060>
+Call-ID: 282566a9-6595-41ea-9209-c7d3105f0609
+CSeq: 3406 OPTIONS
+Max-Forwards: 70
+User-Agent: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:47.037           pjsua_core.c  .TX 764 bytes Response msg 200/OPTIONS/cseq=3406 (tdta0x13238e0a8) to UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 185.222.91.44:5060;rport=5060;received=185.222.91.44;branch=z9hG4bKPjbcf01a4c-cd71-4c51-8228-acec950b85e4
+Call-ID: 282566a9-6595-41ea-9209-c7d3105f0609
+From: <sip:112@freepbx17-dev.celya.fr>;tag=bb2e4e4c-0f09-42a2-b06c-a99d634b40e3
+To: <sip:112@192.168.1.72;ob>;tag=z9hG4bKPjbcf01a4c-cd71-4c51-8228-acec950b85e4
+CSeq: 3406 OPTIONS
+Allow: PRACK, INVITE, ACK, BYE, CANCEL, UPDATE, INFO, SUBSCRIBE, NOTIFY, REFER, MESSAGE, OPTIONS
+Accept: application/sdp, application/pidf+xml, application/xpidf+xml, application/simple-message-summary, message/sipfrag;version=2.0, application/im-iscomposing+xml, text/plain
+Supported: replaces, 100rel, timer, norefersub
+Allow-Events: presence, message-summary, refer
+Content-Length:  0
+--end msg--
+19:29:47.040           pjsua_core.c  .RX 1091 bytes Response msg 200/INVITE/cseq=31484 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjsbcBwdN9rL.fQcCTawVMWtbP2a.dG6vf
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+From: <sip:112@freepbx17-dev.celya.fr>;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: <sip:*43@freepbx17-dev.celya.fr>;tag=acf4da64-5ddd-40f3-beee-e0b8c90962c0
+CSeq: 31484 INVITE
+Server: FPBX-17.0.33(22.11.0)
+Contact: <sip:185.222.91.44:5060>
+Allow: OPTIONS, INVITE, ACK, BYE, CANCEL, UPDATE, PRACK, REGISTER, SUBSCRIBE, NOTIFY, PUBLISH, MESSAGE, REFER, INFO
+Supported: 100rel, timer, replaces, norefersub
+Session-Expires: 1800;refresher=uac
+Require: timer
+P-Asserted-Identity: "Test d'Echo" <sip:*43@freepbx17-dev.celya.fr>
+Content-Type: application/sdp
+Content-Length:   329
+v=0
+o=- 4000123786 4000123788 IN IP4 185.222.91.44
+s=Asterisk
+c=IN IP4 185.222.91.44
+t=0 0
+m=audio 10996 RTP/AVP 0 8 3 9 96
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:3 GSM/8000
+a=rtpmap:9 G722/8000
+a=rtpmap:96 telephone-event/8000
+a=fmtp:96 0-16
+a=ptime:20
+a=maxptime:140
+a=sendrecv
+m=video 0 RTP/AVP 97
+--end msg--
+19:29:47.041         inv0x1214bc8a8  ....SDP negotiation done: Success
+19:29:47.041          pjsua_media.c  .....Call 0: updating media..
+19:29:47.041          pjsua_media.c  .......Media stream call00:0 is destroyed
+19:29:47.041            pjsua_aud.c  ......Audio channel update..
+19:29:47.041        strm0x1290d7c28  .......VAD temporarily disabled
+19:29:47.041        strm0x1290d7c28  .......Encoder stream started
+19:29:47.041        strm0x1290d7c28  .......Decoder stream started
+19:29:47.042          pjsua_media.c  ......Audio updated, stream #0: PCMU (sendrecv)
+19:29:47.042          pjsua_media.c  ......Call 0: stream #1 (video) unchanged.
+19:29:47.042          pjsua_media.c  ......Video updated, stream #1:  (inactive)
+19:29:47.042           pjsua_core.c  .....TX 379 bytes Request msg ACK/cseq=31484 (tdta0x13238f0a8) to UDP 185.222.91.44:5060:
+ACK sip:185.222.91.44:5060 SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjECdNOYWDiD6N7Vam8RdK9btZ12MczLzd
+Max-Forwards: 70
+From: sip:112@freepbx17-dev.celya.fr;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: sip:*43@freepbx17-dev.celya.fr;tag=acf4da64-5ddd-40f3-beee-e0b8c90962c0
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+CSeq: 31484 ACK
+Content-Length:  0
+--end msg--
+19:29:47.042           pjsua_call.c  .Call 0 sending UPDATE for updating media session to use only one codec
+19:29:47.043           pjsua_core.c  ....TX 924 bytes Request msg UPDATE/cseq=31485 (tdta0x13238e0a8) to UDP 185.222.91.44:5060:
+UPDATE sip:185.222.91.44:5060 SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjBOkd.c.YKzv6a4YRHGOOh9sLrGGFX8E8
+Max-Forwards: 70
+From: sip:112@freepbx17-dev.celya.fr;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: sip:*43@freepbx17-dev.celya.fr;tag=acf4da64-5ddd-40f3-beee-e0b8c90962c0
+Contact: <sip:112@192.168.1.72:5060;ob>
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+CSeq: 31485 UPDATE
+Supported: replaces, 100rel, timer, norefersub
+Session-Expires: 1800;refresher=uac
+Min-SE: 90
+Content-Type: application/sdp
+Content-Length:   367
+v=0
+o=- 4000123786 4000123787 IN IP4 192.168.1.72
+s=pjmedia
+b=AS:117
+t=0 0
+a=X-nat:0
+m=audio 4000 RTP/AVP 0 96
+c=IN IP4 192.168.1.72
+b=TIAS:96000
+a=rtcp:4001 IN IP4 192.168.1.72
+a=ssrc:236094731 cname:53fb846d25b33b2e
+a=rtpmap:0 PCMU/8000
+a=rtpmap:96 telephone-event/8000
+a=fmtp:96 0-16
+a=sendrecv
+m=video 0 RTP/AVP 31
+c=IN IP4 127.0.0.1
+a=inactive
+--end msg--
+19:29:47.543           pjsua_core.c  .TX 924 bytes Request msg UPDATE/cseq=31485 (tdta0x13238e0a8) to UDP 185.222.91.44:5060:
+UPDATE sip:185.222.91.44:5060 SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjBOkd.c.YKzv6a4YRHGOOh9sLrGGFX8E8
+Max-Forwards: 70
+From: sip:112@freepbx17-dev.celya.fr;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: sip:*43@freepbx17-dev.celya.fr;tag=acf4da64-5ddd-40f3-beee-e0b8c90962c0
+Contact: <sip:112@192.168.1.72:5060;ob>
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+CSeq: 31485 UPDATE
+Supported: replaces, 100rel, timer, norefersub
+Session-Expires: 1800;refresher=uac
+Min-SE: 90
+Content-Type: application/sdp
+Content-Length:   367
+v=0
+o=- 4000123786 4000123787 IN IP4 192.168.1.72
+s=pjmedia
+b=AS:117
+t=0 0
+a=X-nat:0
+m=audio 4000 RTP/AVP 0 96
+c=IN IP4 192.168.1.72
+b=TIAS:96000
+a=rtcp:4001 IN IP4 192.168.1.72
+a=ssrc:236094731 cname:53fb846d25b33b2e
+a=rtpmap:0 PCMU/8000
+a=rtpmap:96 telephone-event/8000
+a=fmtp:96 0-16
+a=sendrecv
+m=video 0 RTP/AVP 31
+c=IN IP4 127.0.0.1
+a=inactive
+--end msg--
+19:29:47.559           pjsua_core.c  .RX 1044 bytes Response msg 200/UPDATE/cseq=31485 (rdata0x12910c028) from UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjBOkd.c.YKzv6a4YRHGOOh9sLrGGFX8E8
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+From: <sip:112@freepbx17-dev.celya.fr>;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: <sip:*43@freepbx17-dev.celya.fr>;tag=acf4da64-5ddd-40f3-beee-e0b8c90962c0
+CSeq: 31485 UPDATE
+Session-Expires: 1800;refresher=uac
+Require: timer
+Contact: <sip:185.222.91.44:5060>
+Allow: OPTIONS, INVITE, ACK, BYE, CANCEL, UPDATE, PRACK, REGISTER, SUBSCRIBE, NOTIFY, PUBLISH, MESSAGE, REFER, INFO
+Supported: 100rel, timer, replaces, norefersub
+P-Asserted-Identity: "Test d'Echo" <sip:*43@freepbx17-dev.celya.fr>
+Server: FPBX-17.0.33(22.11.0)
+Content-Type: application/sdp
+Content-Length:   282
+v=0
+o=- 4000123786 4000123789 IN IP4 185.222.91.44
+s=Asterisk
+c=IN IP4 185.222.91.44
+t=0 0
+m=audio 10996 RTP/AVP 0 96
+a=rtpmap:0 PCMU/8000
+a=rtpmap:96 telephone-event/8000
+a=fmtp:96 0-16
+a=ptime:20
+a=maxptime:140
+a=sendrecv
+m=video 0 RTP/AVP 31
+c=IN IP4 185.222.91.44
+--end msg--
+19:29:47.559         inv0x1214bc8a8  ....SDP negotiation done: Success
+19:29:47.559          pjsua_media.c  .....Call 0: updating media..
+19:29:47.560          pjsua_media.c  .......Media stream call00:0 is destroyed
+19:29:47.560            pjsua_aud.c  ......Audio channel update..
+19:29:47.560        strm0x1290d6828  .......VAD temporarily disabled
+19:29:47.560        strm0x1290d6828  .......Encoder stream started
+19:29:47.560        strm0x1290d6828  .......Decoder stream started
+19:29:47.560          pjsua_media.c  ......Audio updated, stream #0: PCMU (sendrecv)
+19:29:47.560          pjsua_media.c  ......Call 0: stream #1 (video) unchanged.
+19:29:47.560          pjsua_media.c  ......Video updated, stream #1:  (inactive)
+19:29:48.197        strm0x1290d6828  VAD re-enabled
+[SceneDelegate.voipChannel] Method called: hangupCall
+[SipAccountManager] Hanging up call: 0
+[PJSIPEngine] Hanging up call: 0
+19:29:56.093           pjsua_call.c !Call 0 hanging up: code=0..
+19:29:56.094           pjsua_core.c  ....TX 379 bytes Request msg BYE/cseq=31486 (tdta0x13238e0a8) to UDP 185.222.91.44:5060:
+BYE sip:185.222.91.44:5060 SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPj0Fq6KqZe919Q5rlBuL5VnF6WPpiYCWTM
+Max-Forwards: 70
+From: sip:112@freepbx17-dev.celya.fr;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: sip:*43@freepbx17-dev.celya.fr;tag=acf4da64-5ddd-40f3-beee-e0b8c90962c0
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+CSeq: 31486 BYE
+Content-Length:  0
+--end msg--
+[PJSIPEngine] ✓ Call hung up
+flutter: >>> _loadSavedContacts START
+flutter: >>> _listenPresenceEvents: Starting listener
+19:29:56.106           pjsua_core.c  .RX 403 bytes Response msg 200/BYE/cseq=31486 (rdata0x1050bc028) from UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPj0Fq6KqZe919Q5rlBuL5VnF6WPpiYCWTM
+Call-ID: 3vaeWWW.tt-lHSWMu2dbMTyedcyxiy4b
+From: <sip:112@freepbx17-dev.celya.fr>;tag=hjuHwmbw8GcAMO-qVAVnXL07pzXW0WOu
+To: <sip:*43@freepbx17-dev.celya.fr>;tag=acf4da64-5ddd-40f3-beee-e0b8c90962c0
+CSeq: 31486 BYE
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:56.106          pjsua_media.c  .....Call 0: deinitializing media..
+19:29:56.107          pjsua_media.c  .......Media stream call00:0 is destroyed
+19:29:56.107          pjsua_media.c  .......Media stream call00:1 is destroyed
+flutter: >>> Loaded 0 saved contacts
+flutter: >>> _loadSavedContacts DONE
+[SceneDelegate.voipChannel] Method called: registerProvisioned
+[handleRegisterProvisioned] ===== START =====
+[handleRegisterProvisioned] Fetching username...
+[handleRegisterProvisioned] ✓ username: 112
+[handleRegisterProvisioned] Fetching password...
+[handleRegisterProvisioned] ✓ password: ****
+[handleRegisterProvisioned] Fetching domain...
+[handleRegisterProvisioned] ✓ domain: freepbx17-dev.celya.fr
+[handleRegisterProvisioned] Fetching proxy...
+[handleRegisterProvisioned] ⚠️ proxy is nil (optional)
+[handleRegisterProvisioned] Creating SipAccountConfig without proxy
+[SipAccountManager] Configuring account: 112@freepbx17-dev.celya.fr
+[SipAccountManager] Initializing PJSIP Engine...
+[PJSIPEngine] Already initialized
+[PJSIPEngine] Registering: 112@freepbx17-dev.celya.fr
+[PJSIPEngine] ⚠️ Already registered to 112@freepbx17-dev.celya.fr, skipping duplicate registration
+[SipAccountManager] ✓ Account configured and registered
+[handleRegisterProvisioned] ===== SUCCESS =====
+[SceneDelegate.voipChannel] Method called: stopInAppRinging
+19:29:57.108            pjsua_aud.c  Closing sound device after idle for 1 second(s)
+19:29:57.110            pjsua_aud.c  .Closing iPhone IO device sound playback device and iPhone IO device sound capture device
+19:29:57.146        coreaudio_dev.c  .core audio stream stopped
+[SceneDelegate.voipChannel] Method called: unregister
+[SceneDelegate.voipChannel] Method called: unregister
+[SipAccountManager] Unregistering...
+[PJSIPEngine] Unregistering...
+19:29:58.174            pjsua_acc.c !Acc 1: setting unregistration..
+19:29:58.175           pjsua_core.c  ..TX 409 bytes Request msg REGISTER/cseq=41498 (tdta0x1323840a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjPovIf5H7dYoVPZZCtq4W-uQlfpdTGCeg
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=.IZ7DuhdX.tcgeOQtHpjgWklEPEKWhOt
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+CSeq: 41498 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 0
+Content-Length:  0
+--end msg--
+19:29:58.175            pjsua_acc.c  .Acc 1: Unregistration sent
+[PJSIPEngine] ✓ Unregistration sent
+[SipAccountManager] Unregistering...
+[PJSIPEngine] Unregistering...
+19:29:58.175            pjsua_acc.c  Acc 1: setting unregistration..
+19:29:58.175              sip_reg.c  .Unable to send request, regc has another transaction pending
+19:29:58.175            pjsua_acc.c  .Unable to create/send REGISTER: Object is busy (PJSIP_EBUSY) [status=171001]
+[PJSIPEngine] ❌ PJSIPUnregister failed: 171001
+[ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Exception: VoIP method "unregister" failed: VoIP operation failed: Failed to unregister
+#0      VoipEngine._invoke (package:celyavox_flutter/voip/voip_engine.dart:88:7)
+<asynchronous suspension>
+19:29:58.188           pjsua_core.c  .RX 569 bytes Response msg 401/REGISTER/cseq=41498 (rdata0x129110028) from UDP 185.222.91.44:5060:
+SIP/2.0 401 Unauthorized
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjPovIf5H7dYoVPZZCtq4W-uQlfpdTGCeg
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+From: <sip:112@freepbx17-dev.celya.fr>;tag=.IZ7DuhdX.tcgeOQtHpjgWklEPEKWhOt
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPjPovIf5H7dYoVPZZCtq4W-uQlfpdTGCeg
+CSeq: 41498 REGISTER
+WWW-Authenticate: Digest realm="asterisk",nonce="1791134998/c4823eee829bfdef25962720f47cdc46",opaque="0bfec28c56aa545c",algorithm=MD5,qop="auth"
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:58.189           pjsua_core.c  ....TX 705 bytes Request msg REGISTER/cseq=41499 (tdta0x1323840a8) to UDP 185.222.91.44:5060:
+REGISTER sip:freepbx17-dev.celya.fr SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport;branch=z9hG4bKPjO9yxJiJSFDD0DsgNZicJp8Wg-5VYNz9i
+Max-Forwards: 70
+From: <sip:112@freepbx17-dev.celya.fr>;tag=.IZ7DuhdX.tcgeOQtHpjgWklEPEKWhOt
+To: <sip:112@freepbx17-dev.celya.fr>
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+CSeq: 41499 REGISTER
+Contact: <sip:112@192.168.1.72:5060;ob>
+Expires: 0
+Authorization: Digest username="112", realm="asterisk", nonce="1791134998/c4823eee829bfdef25962720f47cdc46", uri="sip:freepbx17-dev.celya.fr", response="b1a79fa8b35fa8c86eb1e86b931a10a1", algorithm=MD5, cnonce="fYXD4yw1ziVUYOQfqDDDzScACCilwEeb", opaque="0bfec28c56aa545c", qop=auth, nc=00000001
+Content-Length:  0
+--end msg--
+19:29:58.204           pjsua_core.c  .RX 462 bytes Response msg 200/REGISTER/cseq=41499 (rdata0x129110028) from UDP 185.222.91.44:5060:
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 192.168.1.72:5060;rport=5060;received=192.168.1.72;branch=z9hG4bKPjO9yxJiJSFDD0DsgNZicJp8Wg-5VYNz9i
+Call-ID: UXVw7ZHiVBSejyyZ0sLszBv40-2K8FFw
+From: <sip:112@freepbx17-dev.celya.fr>;tag=.IZ7DuhdX.tcgeOQtHpjgWklEPEKWhOt
+To: <sip:112@freepbx17-dev.celya.fr>;tag=z9hG4bKPjO9yxJiJSFDD0DsgNZicJp8Wg-5VYNz9i
+CSeq: 41499 REGISTER
+Date: Sun, 04 Oct 2026 17:29:58 GMT
+Expires: 0
+Server: FPBX-17.0.33(22.11.0)
+Content-Length:  0
+--end msg--
+19:29:58.204            pjsua_acc.c  ....sip:112@freepbx17-dev.celya.fr: unregistration success
+Lost connection to device.

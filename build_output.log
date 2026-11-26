@@ -1,1 +1,46 @@
-/usr/bin/bash: line 1: flutter: command not found
+Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
+Building fr.celya.celyavoxFlutter for device (ios-release)...
+The following plugins do not support Swift Package Manager for ios:
+  - mobile_scanner
+This will become an error in a future version of Flutter. Please contact the plugin maintainers to request Swift Package Manager adoption.
+Running pod install...                                             670ms
+Running Xcode build...                                          
+Xcode build done.                                           21,6s
+Failed to build iOS app
+Error (Xcode): Undefined symbol: _GULOSLogBasic
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _GULOSLogError
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_CLASS_$_GDTCORTransport
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_CLASS_$_GTMLogMininumLevelFilter
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_CLASS_$_GTMLogger
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_CLASS_$_GTMSessionCookieStorage
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_CLASS_$_GTMSessionFetcher
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_CLASS_$_GTMSessionFetcherService
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_CLASS_$_GULUserDefaults
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _OBJC_METACLASS_$_GTMLogger
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Undefined symbol: _kGTMSessionFetcherStatusDomain
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Error (Xcode): Linker command failed with exit code 1 (use -v to see invocation)
+/Users/celya/development/CelyaVox-Flutter/ios/Runner.xcodeproj
+
+Encountered error while building for device.

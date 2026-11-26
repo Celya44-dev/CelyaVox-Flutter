@@ -21,15 +21,49 @@ class FcmTokenSync {
   StreamSubscription<VoipEvent>? _sub;
 
   Future<void> init(VoipEngine engine) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_legacyLastTokenKey);
-    await prefs.remove(_legacyLastSentAtKey);
-    await _maybeSendCachedToken();
-    _sub ??= VoipEvents.stream.listen((event) {
-      if (event is FcmTokenEvent) {
-        _sendTokenIfNeeded(event.token);
+    print('[FcmTokenSync.init] ===== START =====');
+    print('[FcmTokenSync.init] Waiting 1 second for plugins to initialize...');
+    try {
+      // Wait for platform channels to be ready (increased delay)
+      await Future.delayed(const Duration(milliseconds: 1000));
+      print('[FcmTokenSync.init] 1 second delay completed');
+      print('[FcmTokenSync.init] Calling SharedPreferences.getInstance()...');
+      
+      final prefs = await SharedPreferences.getInstance();
+      print('[FcmTokenSync.init] ✅ SharedPreferences.getInstance() succeeded!');
+      print('[FcmTokenSync.init] Removing legacy keys...');
+      await prefs.remove(_legacyLastTokenKey);
+      await prefs.remove(_legacyLastSentAtKey);
+      await _maybeSendCachedToken();
+      print('[FcmTokenSync.init] Setting up stream...');
+      _sub ??= VoipEvents.stream.listen((event) {
+        if (event is FcmTokenEvent) {
+          _sendTokenIfNeeded(event.token);
+        }
+      });
+      print('[FcmTokenSync.init] ===== SUCCESS =====');
+    } catch (e) {
+      print('[FcmTokenSync.init] ❌ ERROR: $e');
+      print('[FcmTokenSync.init] ERROR type: ${e.runtimeType}');
+      print('[FcmTokenSync.init] ERROR toString: ${e.toString()}');
+      // Retry once after longer delay if it failed
+      print('[FcmTokenSync.init] Retrying after 2 seconds...');
+      await Future.delayed(const Duration(seconds: 2));
+      try {
+        print('[FcmTokenSync.init] 2 second delay completed');
+        print('[FcmTokenSync.init] Calling SharedPreferences.getInstance() on retry...');
+        final prefs = await SharedPreferences.getInstance();
+        print('[FcmTokenSync.init] ✅ SharedPreferences.getInstance() succeeded on retry!');
+        await prefs.remove(_legacyLastTokenKey);
+        await prefs.remove(_legacyLastSentAtKey);
+        await _maybeSendCachedToken();
+        print('[FcmTokenSync.init] ===== RETRY SUCCESS =====');
+      } catch (retryError) {
+        print('[FcmTokenSync.init] ❌ Retry FAILED: $retryError');
+        print('[FcmTokenSync.init] Retry ERROR type: ${retryError.runtimeType}');
+        print('[FcmTokenSync.init] ===== FINAL FAILURE =====');
       }
-    });
+    }
   }
 
   Future<void> syncCachedToken() async {

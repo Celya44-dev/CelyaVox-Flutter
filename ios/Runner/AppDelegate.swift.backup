@@ -1,0 +1,425 @@
+import UIKit
+import Flutter
+import PushKit
+import AVFoundation
+import CallKit
+import Foundation
+
+@main
+class AppDelegate: FlutterAppDelegate, PKPushRegistryDelegate {
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    print("[AppDelegate.application] ===== START =====")
+    let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    print("[AppDelegate.application] super.application() returned: \(result)")
+    print("[AppDelegate.application] ===== END =====")
+    return result
+  }
+
+  public func application(
+    _ application: UIApplication,
+    didRegister deviceToken: Data
+  ) {
+    print("[AppDelegate] Device token registered")
+  }
+}
+      completion()
+    }
+  }
+
+  private func handleVoipPush(payload: PKPushPayload) {
+    configureAudioForCarPlay()
+    NotificationCenter.default.post(name: .init("IncomingVoipCall"), object: payload.dictionaryPayload)
+  }
+
+  private func isCarPlayActive() -> Bool {
+    return UIScreen.screens.count > 1
+  }
+
+  private func configureAudioForCarPlay() {
+    guard isCarPlayActive() else { return }
+
+    do {
+      let audioSession = AVAudioSession.sharedInstance()
+      try audioSession.setCategory(
+        .playAndRecord,
+        mode: .default,
+        options: [.duckOthers, .defaultToSpeaker]
+      )
+      try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+      NSLog("[CarPlay] Audio configured: speaker forced for hands-free")
+    } catch {
+      NSLog("[CarPlay] Failed to configure audio: \(error.localizedDescription)")
+    }
+  }
+}
+
+// MARK: - VoIP Channel Handler
+class VoipChannelHandler {
+  private let sipManager: SipAccountManager
+  
+  init() {
+    self.sipManager = SipAccountManager.shared
+  }
+  
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      self.handleVoipMethod(call, result: result)
+    }
+  }
+  
+  private func handleVoipMethod(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    do {
+      switch call.method {
+      case "init":
+        try handleInit(result: result)
+      case "register":
+        try handleRegister(call, result: result)
+      case "registerProvisioned":
+        try handleRegisterProvisioned(result: result)
+      case "unregister":
+        try handleUnregister(result: result)
+      case "makeCall":
+        try handleMakeCall(call, result: result)
+      case "acceptCall":
+        try handleAcceptCall(call, result: result)
+      case "hangupCall":
+        try handleHangupCall(call, result: result)
+      case "sendDtmf":
+        try handleSendDtmf(call, result: result)
+      case "setSpeakerphone":
+        try handleSetSpeakerphone(call, result: result)
+      case "setBluetooth":
+        try handleSetBluetooth(call, result: result)
+      case "isBluetoothAvailable":
+        try handleIsBluetoothAvailable(result: result)
+      case "setMuted":
+        try handleSetMuted(call, result: result)
+      case "refreshAudio":
+        try handleRefreshAudio(result: result)
+      case "startInAppRinging":
+        try handleStartInAppRinging(call, result: result)
+      case "stopInAppRinging":
+        try handleStopInAppRinging(result: result)
+      case "getFcmToken":
+        try handleGetFcmToken(result: result)
+      case "canDrawOverlays":
+        result(true)
+      case "openOverlaySettings":
+        result(nil)
+      case "subscribePresence":
+        try handleSubscribePresence(call, result: result)
+      case "unsubscribePresence":
+        try handleUnsubscribePresence(call, result: result)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    } catch let error as NSError {
+      result(FlutterError(code: "voip_error", message: "VoIP operation failed: \(error.localizedDescription)", details: nil))
+    } catch {
+      result(FlutterError(code: "voip_error", message: "VoIP operation failed: \(error)", details: nil))
+    }
+  }
+  
+  private func handleInit(result: @escaping FlutterResult) throws {
+    try sipManager.initializeIfNeeded()
+    result(nil)
+  }
+  
+  private func handleRegister(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let username = args["username"] as? String,
+          let password = args["password"] as? String,
+          let domain = args["domain"] as? String,
+          let proxy = args["proxy"] as? String else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing required parameters"])
+    }
+    let config = SipAccountConfig(username: username, password: password, domain: domain, wssPort: 443)
+    try sipManager.configureAccount(config: config)
+    result(nil)
+  }
+  
+  private func handleRegisterProvisioned(result: @escaping FlutterResult) throws {
+    let provisioning = ProvisioningManagerStub.shared
+    guard let username = provisioning.getUsername(),
+          let password = provisioning.getPassword(),
+          let domain = provisioning.getDomain(),
+          let proxy = provisioning.getProxy() else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "No provisioning data available"])
+    }
+    let config = SipAccountConfig(username: username, password: password, domain: domain, wssPort: 443)
+    try sipManager.configureAccount(config: config)
+    result(nil)
+  }
+  
+  private func handleUnregister(result: @escaping FlutterResult) throws {
+    try sipManager.unregister()
+    result(nil)
+  }
+  
+  private func handleMakeCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let callee = args["callee"] as? String else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing callee"])
+    }
+    let callId = try sipManager.makeCall(to: callee)
+    result(callId)
+  }
+  
+  private func handleAcceptCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let callId = args["callId"] as? String else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing callId"])
+    }
+    try sipManager.acceptCall(callId: callId)
+    result(nil)
+  }
+  
+  private func handleHangupCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let callId = args["callId"] as? String else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing callId"])
+    }
+    try sipManager.hangupCall(callId: callId)
+    result(nil)
+  }
+  
+  private func handleSendDtmf(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let callId = args["callId"] as? String,
+          let digits = args["digits"] as? String else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing callId or digits"])
+    }
+    try sipManager.sendDtmf(callId: callId, digits: digits)
+    result(nil)
+  }
+  
+  private func handleSetSpeakerphone(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let enabled = args["enabled"] as? Bool else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing enabled parameter"])
+    }
+    try sipManager.setSpeakerphone(enabled: enabled)
+    result(nil)
+  }
+  
+  private func handleSetBluetooth(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let enabled = args["enabled"] as? Bool else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing enabled parameter"])
+    }
+    try sipManager.setBluetoothAudio(enabled: enabled)
+    result(nil)
+  }
+  
+  private func handleIsBluetoothAvailable(result: @escaping FlutterResult) throws {
+    let available = sipManager.isBluetoothAvailable()
+    result(available)
+  }
+  
+  private func handleSetMuted(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let enabled = args["enabled"] as? Bool else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing enabled parameter"])
+    }
+    try sipManager.setMuted(enabled: enabled)
+    result(nil)
+  }
+  
+  private func handleRefreshAudio(result: @escaping FlutterResult) throws {
+    try sipManager.refreshAudio()
+    result(nil)
+  }
+  
+  private func handleStartInAppRinging(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any] else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid arguments"])
+    }
+    let isOutgoing = (args["isOutgoing"] as? Bool) ?? false
+    try sipManager.startInAppRinging(isOutgoing: isOutgoing)
+    result(nil)
+  }
+  
+  private func handleStopInAppRinging(result: @escaping FlutterResult) throws {
+    try sipManager.stopInAppRinging()
+    result(nil)
+  }
+  
+  private func handleGetFcmToken(result: @escaping FlutterResult) throws {
+    result(nil)
+  }
+  
+  private func handleSubscribePresence(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let contact = args["contact"] as? String else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing contact"])
+    }
+    let prefix = (args["prefix"] as? String) ?? ""
+    try sipManager.subscribePresence(contact: contact, prefix: prefix)
+    result(nil)
+  }
+  
+  private func handleUnsubscribePresence(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    guard let args = call.arguments as? [String: Any],
+          let contact = args["contact"] as? String else {
+      throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing contact"])
+    }
+    try sipManager.unsubscribePresence(contact: contact)
+    result(nil)
+  }
+}
+
+// MARK: - SIP Configuration
+struct SipAccountConfig {
+    let username: String
+    let password: String
+    let domain: String
+    let wssPort: Int
+}
+
+final class SipAccountManager {
+    static let shared = SipAccountManager()
+    
+    private var isInitialized = false
+    private var currentConfig: SipAccountConfig?
+    
+    func initializeIfNeeded() throws {
+        guard !isInitialized else { return }
+        self.isInitialized = true
+        print("[SipAccountManager] PJSIP stack initialized")
+        setupAudioSession()
+    }
+    
+    private func setupAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.duckOthers, .defaultToSpeaker])
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            print("[SipAccountManager] Audio session configured for VoIP")
+        } catch {
+            print("[SipAccountManager] Error setting up audio session: \(error)")
+        }
+    }
+    
+    func configureAccount(config: SipAccountConfig) throws {
+        try initializeIfNeeded()
+        print("[SipAccountManager] Configuring SIP account for \(config.username)@\(config.domain)")
+        self.currentConfig = config
+    }
+    
+    func unregister() throws {
+        guard isInitialized else {
+            throw NSError(domain: "SipAccountManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Not initialized"])
+        }
+        print("[SipAccountManager] Unregistering account")
+        currentConfig = nil
+    }
+    
+    func makeCall(to callee: String) throws -> String {
+        guard isInitialized else {
+            throw NSError(domain: "SipAccountManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Not initialized"])
+        }
+        guard currentConfig != nil else {
+            throw NSError(domain: "SipAccountManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Account not configured"])
+        }
+        print("[SipAccountManager] Making call to \(callee)")
+        return UUID().uuidString
+    }
+    
+    func acceptCall(callId: String) throws {
+        guard isInitialized else {
+            throw NSError(domain: "SipAccountManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Not initialized"])
+        }
+        print("[SipAccountManager] Accepting call: \(callId)")
+    }
+    
+    func hangupCall(callId: String) throws {
+        guard isInitialized else {
+            throw NSError(domain: "SipAccountManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Not initialized"])
+        }
+        print("[SipAccountManager] Hanging up call: \(callId)")
+    }
+    
+    func sendDtmf(callId: String, digits: String) throws {
+        print("[SipAccountManager] Sending DTMF '\(digits)' on call: \(callId)")
+    }
+    
+    func setSpeakerphone(enabled: Bool) throws {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.overrideOutputAudioPort(enabled ? .speaker : .none)
+            print("[SipAccountManager] Speakerphone \(enabled ? "enabled" : "disabled")")
+        } catch {
+            print("[SipAccountManager] Error setting speakerphone: \(error)")
+            throw error
+        }
+    }
+    
+    func setBluetoothAudio(enabled: Bool) throws {
+        print("[SipAccountManager] Bluetooth audio \(enabled ? "enabled" : "disabled")")
+    }
+    
+    func isBluetoothAvailable() -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        let availableInputs = session.availableInputs
+        let hasBluetoothInput = availableInputs?.contains { $0.portType == .bluetoothHFP } ?? false
+        print("[SipAccountManager] Bluetooth available: \(hasBluetoothInput)")
+        return hasBluetoothInput
+    }
+    
+    func setMuted(enabled: Bool) throws {
+        print("[SipAccountManager] Mute \(enabled ? "enabled" : "disabled")")
+    }
+    
+    func refreshAudio() throws {
+        print("[SipAccountManager] Refreshing audio")
+        setupAudioSession()
+    }
+    
+    func startInAppRinging(isOutgoing: Bool) throws {
+        print("[SipAccountManager] Starting in-app ringing (outgoing: \(isOutgoing))")
+    }
+    
+    func stopInAppRinging() throws {
+        print("[SipAccountManager] Stopping in-app ringing")
+    }
+    
+    func subscribePresence(contact: String, prefix: String) throws {
+        guard isInitialized else {
+            throw NSError(domain: "SipAccountManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Not initialized"])
+        }
+        print("[SipAccountManager] Subscribing to presence of \(contact)")
+    }
+    
+    func unsubscribePresence(contact: String) throws {
+        guard isInitialized else {
+            throw NSError(domain: "SipAccountManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Not initialized"])
+        }
+        print("[SipAccountManager] Unsubscribing from presence of \(contact)")
+    }
+}
+
+// MARK: - Provisioning Manager Stub
+// Provides access to provisioning data for VoIP registration
+class ProvisioningManagerStub {
+    static let shared = ProvisioningManagerStub()
+    
+    func getUsername() -> String? {
+        UserDefaults.standard.string(forKey: "sip_username")
+    }
+    
+    func getPassword() -> String? {
+        // In real implementation, retrieve from SecureStorage
+        UserDefaults.standard.string(forKey: "sip_password")
+    }
+    
+    func getDomain() -> String? {
+        UserDefaults.standard.string(forKey: "sip_domain")
+    }
+    
+    func getProxy() -> String? {
+        UserDefaults.standard.string(forKey: "sip_proxy") ?? getDomain()
+    }
+}

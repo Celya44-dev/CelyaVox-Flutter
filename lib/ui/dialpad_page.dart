@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'dart:async';
 
-import 'package:permission_handler/permission_handler.dart';
-
 import '../api/celyavox_api.dart';
 import '../contacts/saved_contacts_store.dart';
 import '../provisioning/provisioning_channel.dart';
@@ -12,6 +10,7 @@ import '../log/app_logger.dart';
 import '../voip/voip_events.dart';
 import '../voip/voip_engine.dart';
 import '../voip/blf_state_manager.dart';
+import '../platform/microphone_permission.dart';
 import 'in_call_page.dart';
 import 'settings_page.dart';
 import 'incoming_call_page.dart';
@@ -206,17 +205,24 @@ class _DialpadPageState extends State<DialpadPage> {
   }
 
   Future<bool> _ensureMicPermission() async {
-    final status = await Permission.microphone.request();
-    if (!mounted) return false;
-    if (!status.isGranted) {
-      _showMessage('Permission micro refusée.');
-      return false;
-    }
+    print('[Dialpad] Requesting microphone permission via native channel...');
+    
     try {
+      final granted = await MicrophonePermission.requestMicrophonePermission();
+      
+      if (!mounted) return false;
+      
+      if (!granted) {
+        _showMessage('Permission micro refusée.');
+        return false;
+      }
+      
+      print('[Dialpad] Microphone permission granted, refreshing audio...');
       await widget.engine.refreshAudio();
       return true;
-    } catch (_) {
-      _showMessage('Audio non initialisé.');
+    } catch (e) {
+      print('[Dialpad] Error during mic permission check: $e');
+      _showMessage('Erreur: $e');
       return false;
     }
   }

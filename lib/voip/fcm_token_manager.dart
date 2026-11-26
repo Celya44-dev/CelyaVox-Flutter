@@ -20,24 +20,58 @@ class FcmTokenManager {
   static const int _maxRetries = 12;
 
   Future<void> init(VoipEngine engine) async {
-    await _loadFromNative(engine);
-    _sub ??= VoipEvents.stream.listen((event) async {
-      if (event is FcmTokenEvent) {
-        await _saveToken(event.token, event.updatedAt);
-        await AppLogger.instance.log('FCM token received');
-        _stopRetry();
-      }
-    });
+    print('[FcmTokenManager.init] Starting...');
+    try {
+      await Future.delayed(const Duration(milliseconds: 300));
+      await _loadFromNative(engine);
+      print('[FcmTokenManager.init] Setting up stream...');
+      _sub ??= VoipEvents.stream.listen((event) async {
+        if (event is FcmTokenEvent) {
+          await _saveToken(event.token, event.updatedAt);
+          await AppLogger.instance.log('FCM token received');
+          _stopRetry();
+        }
+      });
+      print('[FcmTokenManager.init] Done');
+    } catch (e) {
+      print('[FcmTokenManager.init] ERROR: $e');
+    }
   }
 
   Future<String?> getToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_prefsTokenKey);
+    try {
+      await Future.delayed(const Duration(milliseconds: 500));
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_prefsTokenKey);
+    } catch (e) {
+      print('[FcmTokenManager.getToken] ERROR on first attempt: $e, retrying...');
+      try {
+        await Future.delayed(const Duration(seconds: 1));
+        final prefs = await SharedPreferences.getInstance();
+        return prefs.getString(_prefsTokenKey);
+      } catch (retryError) {
+        print('[FcmTokenManager.getToken] ERROR on retry: $retryError');
+        return null;
+      }
+    }
   }
 
   Future<int> getUpdatedAt() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_prefsUpdatedAtKey) ?? 0;
+    try {
+      await Future.delayed(const Duration(milliseconds: 500));
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getInt(_prefsUpdatedAtKey) ?? 0;
+    } catch (e) {
+      print('[FcmTokenManager.getUpdatedAt] ERROR on first attempt: $e, retrying...');
+      try {
+        await Future.delayed(const Duration(seconds: 1));
+        final prefs = await SharedPreferences.getInstance();
+        return prefs.getInt(_prefsUpdatedAtKey) ?? 0;
+      } catch (retryError) {
+        print('[FcmTokenManager.getUpdatedAt] ERROR on retry: $retryError');
+        return 0;
+      }
+    }
   }
 
   Future<void> _loadFromNative(VoipEngine engine) async {

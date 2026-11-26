@@ -1,54 +1,70 @@
 import 'package:flutter/services.dart';
 
 class ProvisioningChannel {
-  static const MethodChannel _channel = MethodChannel('com.celya.voip/provisioning');
+  static const platform = MethodChannel('com.celya.voip/provisioning');
 
-  static Future<void> startProvisioning(String url) {
-    return _channel.invokeMethod<void>('start', {'url': url});
-  }
-
-  static Future<String?> getSipUsername() {
-    return _channel.invokeMethod<String>('getSipUsername');
-  }
-
-  static Future<String?> getSipDomain() {
-    return _channel.invokeMethod<String>('getSipDomain');
-  }
-
-  static Future<String?> getApiKey() {
-    return _channel.invokeMethod<String>('getApiKey');
-  }
-
-  static Future<String?> getApiPrefixe() async {
-    final dump = await getProvisioningDump();
-    const candidateKeys = [
-      'prefixe',
-      'Prefixe',
-    ];
-
-    for (final key in candidateKeys) {
-      final value = dump[key]?.trim();
-      if (value != null && value.isNotEmpty) {
-        return value;
-      }
+  static Future<void> startProvisioning(String url) async {
+    try {
+      await platform.invokeMethod('start', {'url': url});
+    } catch (e) {
+      print('[ProvisioningChannel] Error: $e');
+      rethrow;
     }
-    return null;
+  }
+
+  static Future<String?> getSipUsername() async {
+    try {
+      return await platform.invokeMethod('getSipUsername');
+    } catch (e) {
+      print('[ProvisioningChannel] Error: $e');
+      return null;
+    }
+  }
+
+  static Future<String?> getSipDomain() async {
+    try {
+      return await platform.invokeMethod('getSipDomain');
+    } catch (e) {
+      print('[ProvisioningChannel] Error: $e');
+      return null;
+    }
+  }
+
+  static Future<String?> getApiKey() async {
+    try {
+      return await platform.invokeMethod('getApiKey');
+    } catch (e) {
+      print('[ProvisioningChannel] Error: $e');
+      return null;
+    }
   }
 
   static Future<Map<String, String>> getProvisioningDump() async {
-    final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
-      'getProvisioningDump',
-    );
-    if (result == null) return {};
-    return result.map(
-      (key, value) => MapEntry(
-        key.toString(),
-        value?.toString() ?? '',
-      ),
-    );
+    try {
+      final result = await platform.invokeMethod('getProvisioningDump');
+      if (result == null) return {};
+      return Map<String, String>.from(result as Map);
+    } catch (e) {
+      print('[ProvisioningChannel] Error: $e');
+      return {};
+    }
   }
 
-  static Future<void> resetProvisioning() {
-    return _channel.invokeMethod<void>('resetProvisioning');
+  static Future<String?> getApiPrefixe() async {
+    try {
+      return await platform.invokeMethod('getApiPrefixe');
+    } catch (e) {
+      print('[ProvisioningChannel] Error: $e');
+      return null;
+    }
+  }
+
+  static Future<void> resetProvisioning() async {
+    try {
+      await platform.invokeMethod('resetProvisioning');
+    } catch (e) {
+      print('[ProvisioningChannel] Error: $e');
+      rethrow;
+    }
   }
 }

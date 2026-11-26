@@ -12,7 +12,10 @@ class ThemeController extends ChangeNotifier {
   bool get isDark => _mode == ThemeMode.dark;
 
   void load() {
-    unawaited(_loadFromPrefs());
+    // Delay to ensure platform channels are ready
+    Future.delayed(const Duration(milliseconds: 100), () {
+      unawaited(_loadFromPrefs());
+    });
   }
 
   void toggle() {
@@ -21,10 +24,14 @@ class ThemeController extends ChangeNotifier {
   }
 
   Future<void> _loadFromPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final value = prefs.getString(_prefsKey);
-    final next = value == 'dark' ? ThemeMode.dark : ThemeMode.light;
-    _setMode(next, persist: false);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final value = prefs.getString(_prefsKey);
+      final next = value == 'dark' ? ThemeMode.dark : ThemeMode.light;
+      _setMode(next, persist: false);
+    } catch (e) {
+      print('[ThemeController] Error loading theme from prefs: $e');
+    }
   }
 
   void _setMode(ThemeMode next, {bool persist = true}) {

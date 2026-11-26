@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../contacts/saved_contacts_store.dart';
 import '../log/app_logger.dart';
 import '../voip/voip_engine.dart';
 import '../voip/voip_events.dart';
+import '../platform/microphone_permission.dart';
 import 'dialpad_page.dart';
 
 class InCallPage extends StatefulWidget {
@@ -53,9 +53,9 @@ class _InCallPageState extends State<InCallPage> {
   }
 
   Future<void> _ensureMicPermission() async {
-    final status = await Permission.microphone.request();
+    final granted = await MicrophonePermission.requestMicrophonePermission();
     if (!mounted) return;
-    if (!status.isGranted) {
+    if (!granted) {
       _showMessage('Permission micro refusée. L’appel audio ne pourra pas démarrer.');
       return;
     }
