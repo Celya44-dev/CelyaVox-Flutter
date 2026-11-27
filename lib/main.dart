@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
@@ -15,29 +18,38 @@ final VoipEngine voipEngine = const VoipEngine();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   print('[MAIN] Starting app...');
-  
+
   // Wait for iOS platform channels to be registered by SceneDelegate
   // shared_preferences_foundation needs extra time to initialize
-  await Future.delayed(const Duration(milliseconds: 2000));
-  print('[MAIN] Platform channels initialization delay completed');
-  
+  if (Platform.isIOS) {
+    await Future.delayed(const Duration(milliseconds: 2000));
+    print('[MAIN] Platform channels initialization delay completed');
+  }
+
   await AppLogger.instance.clearLogs();
   print('[MAIN] Logs cleared');
-  
+
   await AppLogger.instance.init();
   print('[MAIN] Logger initialized');
-  
+
   await AppLogger.instance.log('App start');
   print('[MAIN] App start logged');
-  
-  await FcmTokenManager.instance.init(voipEngine);
-  print('[MAIN] FcmTokenManager initialized');
-  
-  await FcmTokenSync.instance.init(voipEngine);
-  print('[MAIN] FcmTokenSync initialized');
-  
+
+  // L'interface s'affiche tout de suite : sinon, au décroché depuis l'écran natif
+  // (app lancée à froid), l'utilisateur reste plusieurs secondes sur une page blanche
+  // pendant les délais et l'appel réseau de l'initialisation FCM.
   print('[MAIN] Running app...');
   runApp(const VoipApp());
+
+  unawaited(_initFcm());
+}
+
+Future<void> _initFcm() async {
+  await FcmTokenManager.instance.init(voipEngine);
+  print('[MAIN] FcmTokenManager initialized');
+
+  await FcmTokenSync.instance.init(voipEngine);
+  print('[MAIN] FcmTokenSync initialized');
 }
 
 class VoipApp extends StatefulWidget {

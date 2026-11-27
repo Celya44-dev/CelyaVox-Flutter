@@ -52,11 +52,6 @@ class VoipEngine(
     private var ringbackAudioTrack: AudioTrack? = null
     private var ringbackPlaybackThread: Thread? = null
     private var ringbackShouldPlay: Boolean = false
-    /** Appelant de chaque appel, indexé par le numéro d'appel PJSIP (callId). */
-    private val callerInfoMap = mutableMapOf<String, CallerInfo>()
-    /** Appels entrants en cours, et ceux qui ont été décrochés (callId PJSIP). */
-    private val incomingCallIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val connectedCallIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     init {
         messenger?.let { bindEventChannel(it) }
@@ -993,6 +988,14 @@ class VoipEngine(
         const val ACTION_CALL_ENDED = "fr.celya.celyavox.ACTION_CALL_ENDED"
         const val ACTION_CALL_TERMINATE_REQUESTED = "fr.celya.celyavox.ACTION_CALL_TERMINATE_REQUESTED"
         private var instance: VoipEngine? = null
+
+        // État des appels partagé entre les instances : l'appel peut arriver sur le moteur
+        // "headless" créé au réveil par push, puis être affiché par celui de MainActivity.
+        /** Appelant de chaque appel, indexé par le numéro d'appel PJSIP (callId). */
+        private val callerInfoMap = java.util.concurrent.ConcurrentHashMap<String, CallerInfo>()
+        /** Appels entrants en cours, et ceux qui ont été décrochés (callId PJSIP). */
+        private val incomingCallIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val connectedCallIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         @JvmStatic
         fun setInstance(voipEngine: VoipEngine) {

@@ -56,6 +56,16 @@ class VoipFirebaseService : FirebaseMessagingService() {
                     "originalPriority=${priorityName(remoteMessage.originalPriority)} " +
                     "messageId=${remoteMessage.messageId} ttl=${remoteMessage.ttl}s"
             )
+            // Délai total depuis le serveur SIP : "timestamp" du push (secondes ou millisecondes).
+            data["timestamp"]?.toLongOrNull()?.let { ts ->
+                val serverMs = if (ts < 100_000_000_000L) ts * 1000 else ts
+                val beforeFcmMs = remoteMessage.sentTime - serverMs
+                Log.i(
+                    TAG,
+                    "FCM push end-to-end=${System.currentTimeMillis() - serverMs}ms " +
+                        "(serveur→FCM=${beforeFcmMs}ms, FCM→téléphone=${latencyMs}ms)"
+                )
+            }
 
             // Mark that app was woken up by FCM push
             VoipFirebaseService.setFcmWakeup(true)

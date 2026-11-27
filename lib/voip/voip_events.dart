@@ -184,15 +184,36 @@ class VoipEvents {
   /// passer entre-temps sans qu'elle l'écoute.
   static bool isCallActive(String callId) => _activeCallIds.contains(callId);
 
+  /// Derniers call_connected des appels en cours. Au décroché depuis l'écran natif
+  /// (app lancée à froid), le natif rejoue call_connected dès le PREMIER abonné au
+  /// flux, qui n'est pas forcément l'écran clavier : il le récupère ici à sa création.
+  static final Map<String, CallConnectedEvent> _connected = <String, CallConnectedEvent>{};
+
+  /// Un appel connecté, toujours en cours, pour lequel [isClaimed] est faux
+  /// (aucun écran d'appel ouvert), ou null.
+  static CallConnectedEvent? unclaimedConnectedCall(bool Function(String callId) isClaimed) {
+    for (final event in _connected.values) {
+      if (_activeCallIds.contains(event.callId) && !isClaimed(event.callId)) {
+        return event;
+      }
+    }
+    return null;
+  }
+
   static VoipEvent _track(VoipEvent event) {
     // Opérations idempotentes : map() s'exécute une fois par abonné du flux broadcast.
     switch (event) {
       case IncomingCallEvent(:final callId):
       case OutgoingCallEvent(:final callId):
-      case CallConnectedEvent(:final callId):
         if (callId.isNotEmpty) _activeCallIds.add(callId);
+      case CallConnectedEvent(:final callId):
+        if (callId.isNotEmpty) {
+          _activeCallIds.add(callId);
+          _connected[callId] = event as CallConnectedEvent;
+        }
       case CallEndedEvent(:final callId):
         _activeCallIds.remove(callId);
+        _connected.remove(callId);
       default:
         break;
     }

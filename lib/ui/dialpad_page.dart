@@ -75,6 +75,38 @@ class _DialpadPageState extends State<DialpadPage> {
     _registerOnStart();
     _listenFavoritesChanges();
     _listenPresenceEvents(); // Écouter les événements de présence pour les BLF
+    // Appel décroché depuis l'écran natif avant que cette page n'écoute les évènements
+    // (app lancée à froid) : on ouvre l'écran de communication dès le premier affichage.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pending = VoipEvents.unclaimedConnectedCall(CallScreens.isClaimed);
+      if (pending != null) {
+        AppLogger.instance.log('>>> Dialpad: opening InCallPage for already connected callId=${pending.callId}');
+        _openInCallPage(pending);
+      }
+    });
+  }
+
+  void _openInCallPage(CallConnectedEvent event) {
+    if (!mounted || _isOpeningInCall) return;
+    if (event.callId.isEmpty) return;
+    // Écran déjà ouvert pour cet appel (appel sortant, ou décroché depuis IncomingCallPage).
+    if (!CallScreens.claim(event.callId)) {
+      AppLogger.instance.log('>>> Dialpad: InCallPage already open for callId=${event.callId}');
+      return;
+    }
+    _isOpeningInCall = true;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => InCallPage(
+          engine: widget.engine,
+          callId: event.callId,
+          callerId: event.callerId,
+          callerNumber: event.callerNumber,
+        ),
+      ),
+    ).then((_) {
+      _isOpeningInCall = false;
+    });
   }
 
   @override
@@ -242,26 +274,7 @@ class _DialpadPageState extends State<DialpadPage> {
           print('>>> SIP Registration FAILED - subscriptions will be retried');
         }
       } else if (event is CallConnectedEvent) {
-        if (!mounted || _isOpeningInCall) return;
-        if (event.callId.isEmpty) return;
-        // Écran déjà ouvert pour cet appel (appel sortant, ou décroché depuis IncomingCallPage).
-        if (!CallScreens.claim(event.callId)) {
-          AppLogger.instance.log('>>> Dialpad: InCallPage already open for callId=${event.callId}');
-          return;
-        }
-        _isOpeningInCall = true;
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => InCallPage(
-              engine: widget.engine,
-              callId: event.callId,
-              callerId: event.callerId,
-              callerNumber: event.callerNumber,
-            ),
-          ),
-        ).then((_) {
-          _isOpeningInCall = false;
-        });
+        _openInCallPage(event);
       } else if (event is IncomingCallEvent) {
         if (!mounted) return;
         AppLogger.instance.log('>>> INCOMING_CALL_EVENT received: callId=${event.callId}, callerId=\"${event.callerId}\" (isEmpty=${event.callerId.isEmpty})');
