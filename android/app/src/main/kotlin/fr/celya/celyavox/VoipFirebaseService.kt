@@ -39,20 +39,22 @@ class VoipFirebaseService : FirebaseMessagingService() {
             }
 
             val type = data["type"] ?: "unknown"
-            val callId = data["callId"] ?: ""
+            // Identifiant d'appel du SERVEUR (pas le numéro d'appel PJSIP 0..3).
+            // Le serveur le recopie dans l'en-tête X-Push-Call-Id de l'INVITE, ce qui
+            // permet de relier le push à l'appel SIP (voir matchInvite).
+            val pushCallId = data["callId"] ?: ""
             val callerId = data["callerId"] ?: ""
-            Log.i(TAG, "FCM push received: type=$type callId=$callId callerId=$callerId")
+            Log.i(TAG, "FCM push received: type=$type pushCallId=$pushCallId callerId=$callerId")
 
-            // Mark that app was woken up by FCM push and store callerId
+            // Mark that app was woken up by FCM push
             VoipFirebaseService.setFcmWakeup(true)
-            VoipFirebaseService.setFcmCallerId(callerId)
 
             if (type == "incoming_call") {
                 if (isAppInForeground()) {
                     Log.i(TAG, "App in foreground; ignoring incoming_call push and waiting for SIP invite")
                     return
                 }
-                handleIncomingCallPush(callId, callerId)
+                handleIncomingCallPush(pushCallId, callerId)
             }
         } finally {
             try {
@@ -71,10 +73,12 @@ class VoipFirebaseService : FirebaseMessagingService() {
             current.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
     }
 
-    private fun handleIncomingCallPush(callId: String, callerId: String) {
+    private fun handleIncomingCallPush(pushCallId: String, callerId: String) {
+        // Mémorise le push : l'INVITE correspondant l'annulera (matchInvite).
+        VoipFirebaseService.registerPendingPush(pushCallId, callerId)
         if (shouldShowSimpleNotificationOnPush()) {
             Log.i(TAG, "Device idle; showing simple notification immediately")
-            showSimpleIncomingCallNotification(callId, callerId)
+            showSimpleIncomingCallNotification(pushCallId, callerId)
             registerSipInBackground()
             return
         }
@@ -93,7 +97,7 @@ class VoipFirebaseService : FirebaseMessagingService() {
                     
                     if (!isRegistered) {
                         Log.w(TAG, "SIP not registered; showing simple notification")
-                        showSimpleIncomingCallNotification(callId, callerId)
+                        showSimpleIncomingCallNotification(pushCallId, callerId)
                         return@postDelayed
                     }
                     
@@ -103,21 +107,21 @@ class VoipFirebaseService : FirebaseMessagingService() {
                     }
                     
                     Log.i(TAG, "SIP registered; scheduling 3s fallback timeout")
-                    scheduleIncomingCallFallback(callId, callerId)
+                    scheduleIncomingCallFallback(pushCallId, callerId)
                 } catch (e: Exception) {
                     Log.w(TAG, "Error processing push", e)
-                    showSimpleIncomingCallNotification(callId, callerId)
+                    showSimpleIncomingCallNotification(pushCallId, callerId)
                 }
             },
             FULL_SCREEN_DELAY_MS
         )
     }
 
-    private fun scheduleIncomingCallFallback(callId: String, callerId: String) {
+    private fun scheduleIncomingCallFallback(pushCallId: String, callerId: String) {
         val runnable = Runnable {
             if (VoipFirebaseService.isWaitingForInvite) {
                 Log.w(TAG, "Fallback timeout: showing simple notification")
-                showSimpleIncomingCallNotification(callId, callerId)
+                showSimpleIncomingCallNotification(pushCallId, callerId)
             } else {
                 Log.i(TAG, "Fallback timeout: invite already received, skipping")
             }
@@ -140,7 +144,7 @@ class VoipFirebaseService : FirebaseMessagingService() {
         return !hasTaskInRecents
     }
 
-    private fun showSimpleIncomingCallNotification(callId: String, callerId: String) {
+    private fun showSimpleIncomingCallNotification(pushCallId: String, callerId: String) {
         ensureIncomingCallChannel()
         val contentIntent = PendingIntent.getActivity(
             this,
@@ -200,9 +204,64 @@ class VoipFirebaseService : FirebaseMessagingService() {
         private const val TAG = "VoipFirebaseService"
         private val fallbackHandler = Handler(Looper.getMainLooper())
         @Volatile var fallbackRunnable: Runnable? = null
-        @Volatile private var isWaitingForInvite = false
         @Volatile private var isWakeupFromFcmPush = false
-        @Volatile private var fcmCallerId: String = ""
+
+        /** Délai pendant lequel un INVITE peut encore être relié au push. */
+        private const val PUSH_MATCH_WINDOW_MS = 15_000L
+
+        /** Push "incoming_call" reçu, en attente de son INVITE SIP. */
+        private data class PendingPush(
+            val pushCallId: String,
+            val callerNumber: String,
+            val receivedAtMs: Long,
+        )
+
+        @Volatile private var pendingPush: PendingPush? = null
+
+        /** true tant qu'un push attend son INVITE (et n'a pas expiré). */
+        val isWaitingForInvite: Boolean
+            get() {
+                val p = pendingPush ?: return false
+                if (System.currentTimeMillis() - p.receivedAtMs > PUSH_MATCH_WINDOW_MS) {
+                    pendingPush = null
+                    return false
+                }
+                return true
+            }
+
+        @JvmStatic
+        fun registerPendingPush(pushCallId: String, callerId: String) {
+            pendingPush = PendingPush(
+                pushCallId = pushCallId.trim(),
+                callerNumber = CallerNumbers.digits(callerId),
+                receivedAtMs = System.currentTimeMillis(),
+            )
+            Log.i(TAG, "Pending push registered: $pendingPush")
+        }
+
+        /**
+         * Indique si cet INVITE correspond au push en attente (et le consomme si oui).
+         * 1. Si l'INVITE porte X-Push-Call-Id et le push un callId : comparaison exacte.
+         * 2. Sinon (serveur pas encore modifié) : comparaison du numéro de l'appelant,
+         *    dans la fenêtre de 15 s. Si l'un des numéros est inconnu, on accepte.
+         */
+        @JvmStatic
+        fun matchInvite(invitePushCallId: String?, inviteCallerNumber: String?): Boolean {
+            if (!isWaitingForInvite) return false
+            val p = pendingPush ?: return false
+            val headerId = invitePushCallId?.trim().orEmpty()
+            val matched = if (headerId.isNotEmpty() && p.pushCallId.isNotEmpty()) {
+                headerId == p.pushCallId
+            } else {
+                CallerNumbers.match(p.callerNumber, inviteCallerNumber.orEmpty(), acceptIfUnknown = true)
+            }
+            Log.i(
+                TAG,
+                "matchInvite: header=$headerId number=$inviteCallerNumber vs push=$p -> matched=$matched"
+            )
+            if (matched) pendingPush = null
+            return matched
+        }
 
         @JvmStatic
         fun setFcmWakeup(value: Boolean) {
@@ -217,26 +276,15 @@ class VoipFirebaseService : FirebaseMessagingService() {
         }
 
         @JvmStatic
-        fun setFcmCallerId(callerId: String) {
-            fcmCallerId = callerId
-        }
-
-        @JvmStatic
-        fun getFcmCallerId(): String {
-            return fcmCallerId
-        }
-
-        @JvmStatic
         fun cancelInviteWaitFallback() {
             fallbackRunnable?.let { fallbackHandler.removeCallbacks(it) }
             fallbackRunnable = null
-            isWaitingForInvite = false
+            pendingPush = null
         }
 
         @JvmStatic
         fun scheduleInviteWaitFallback(runnable: Runnable) {
-            cancelInviteWaitFallback()
-            isWaitingForInvite = true
+            fallbackRunnable?.let { fallbackHandler.removeCallbacks(it) }
             fallbackRunnable = runnable
             fallbackHandler.postDelayed(runnable, INVITE_WAIT_TIMEOUT_MS)
         }
@@ -291,27 +339,6 @@ class VoipFirebaseService : FirebaseMessagingService() {
         }
     }
 
-    private fun openIncomingCallActivity(callId: String, callerId: String) {
-        if (CallActivity.isVisible) {
-            Log.i(TAG, "CallActivity already visible for callId=${CallActivity.visibleCallId}; skip FCM relaunch")
-            return
-        }
-        CallActivity.lastLaunchAtMs = System.currentTimeMillis()
-        val intent = Intent(this, CallActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(CallActivity.EXTRA_CALL_ID, callId)
-            putExtra(CallActivity.EXTRA_CALLER_ID, callerId)
-        }
-        try {
-            startActivity(intent)
-            Log.i(TAG, "CallActivity launched from FCM push")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch CallActivity from FCM push", e)
-        }
-    }
-
     private fun registerSipInBackground() {
         Thread {
             try {
@@ -324,7 +351,9 @@ class VoipFirebaseService : FirebaseMessagingService() {
                     Log.w(TAG, "Skipping SIP register: missing provisioning data")
                     return@Thread
                 }
-                val ok = PjsipEngine.instance.register(username, password, domain, proxy)
+                // Enregistrement temporaire : unregister automatique une fois l'appel terminé
+                // (ou après un délai si aucun appel n'arrive) tant que l'app reste en arrière-plan.
+                val ok = PjsipEngine.instance.registerForIncomingPush(username, password, domain, proxy)
                 Log.i(TAG, "SIP register triggered from push: $ok")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to register SIP from push", e)
@@ -339,5 +368,23 @@ class VoipFirebaseService : FirebaseMessagingService() {
             putExtra(EXTRA_TOKEN, token)
         }
         sendBroadcast(intent)
+    }
+}
+
+/** Comparaison des numéros d'appelant entre le push et l'INVITE. */
+object CallerNumbers {
+    /** Garde uniquement les chiffres : "Jean (+33 6 12 34 56 78)" -> "33612345678". */
+    fun digits(value: String?): String = value.orEmpty().filter { it.isDigit() }
+
+    /**
+     * Même numéro ? Égalité stricte, ou mêmes 9 derniers chiffres pour les numéros
+     * longs (+33 6… et 06… désignent le même numéro).
+     */
+    fun match(a: String?, b: String?, acceptIfUnknown: Boolean): Boolean {
+        val da = digits(a)
+        val db = digits(b)
+        if (da.isEmpty() || db.isEmpty()) return acceptIfUnknown
+        if (da == db) return true
+        return da.length >= 9 && db.length >= 9 && da.takeLast(9) == db.takeLast(9)
     }
 }

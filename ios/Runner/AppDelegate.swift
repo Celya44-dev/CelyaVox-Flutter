@@ -28,28 +28,46 @@ class AppDelegate: FlutterAppDelegate, PKPushRegistryDelegate {
     }
     print("[AppDelegate] ===== PLUGIN REGISTRATION END =====")
     
-    // VoIP Push setup (doesn't need FlutterViewController)
-    print("[AppDelegate] Scheduling setupVoIPPush at +0.5s...")
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-      print("[AppDelegate] setupVoIPPush callback fired")
-      self.setupVoIPPush()
-    }
-    
+    // VoIP Push : à configurer dès le lancement, car quand l'app est lancée par un push,
+    // iOS délivre ce push dès que le registre a un délégué.
+    setupVoIPPush()
+
     print("[AppDelegate] ===== APPLICATION LAUNCH END =====")
     return result
   }
+
+  /// Doit rester référencé : un PKPushRegistry libéré ne délivre plus aucun push.
+  private var voipRegistry: PKPushRegistry?
+
+  /// Clé UserDefaults du jeton VoIP (lu par getFcmToken côté Flutter).
+  static let voipTokenKey = "voip_push_token"
 
   private func setupVoIPPush() {
     print("[AppDelegate.setupVoIPPush] Setting up VoIP Push...")
     let registry = PKPushRegistry(queue: .main)
     registry.delegate = self
     registry.desiredPushTypes = [.voIP]
+    voipRegistry = registry
     print("[AppDelegate.setupVoIPPush] VoIP Push registry configured")
   }
 
   public func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
     guard type == .voIP else { return }
-    print("[AppDelegate.pushRegistry] VoIP Push credentials updated")
+    let token = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
+    print("[AppDelegate.pushRegistry] VoIP Push token updated (\(token.count) chars)")
+    UserDefaults.standard.set(token, forKey: AppDelegate.voipTokenKey)
+    // Même évènement que le jeton FCM Android : FcmTokenSync l'envoie au serveur.
+    VoipEventBridge.shared.emit([
+      "type": "fcm_token",
+      "token": token,
+      "updatedAt": Int(Date().timeIntervalSince1970 * 1000),
+    ])
+  }
+
+  public func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+    guard type == .voIP else { return }
+    print("[AppDelegate.pushRegistry] VoIP Push token invalidated")
+    UserDefaults.standard.removeObject(forKey: AppDelegate.voipTokenKey)
   }
 
   public func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType, completion: @escaping () -> Void) {
@@ -59,38 +77,21 @@ class AppDelegate: FlutterAppDelegate, PKPushRegistryDelegate {
       return
     }
 
-    print("[AppDelegate.pushRegistry] VoIP push received")
-    DispatchQueue.main.async {
-      self.handleVoipPush(payload: payload)
-    }
-    completion()
-  }
+    // Même format que le push FCM Android : { "type": "incoming_call", "callId": ..., "callerId": ... }
+    let data = payload.dictionaryPayload
+    let pushType = data["type"] as? String ?? "unknown"
+    // "callId" = identifiant du SERVEUR, recopié dans l'en-tête X-Push-Call-Id de l'INVITE.
+    let pushCallId = (data["callId"] as? String) ?? (data["callId"].map { "\($0)" } ?? "")
+    let callerId = data["callerId"] as? String ?? ""
+    print("[AppDelegate.pushRegistry] VoIP push received: type=\(pushType) pushCallId=\(pushCallId) callerId=\(callerId)")
 
-  private func handleVoipPush(payload: PKPushPayload) {
-    print("[AppDelegate.handleVoipPush] Processing VoIP push...")
-    configureAudioForCarPlay()
-    NotificationCenter.default.post(name: .init("IncomingVoipCall"), object: payload.dictionaryPayload)
-  }
+    // iOS 13+ : chaque push VoIP DOIT être signalé à CallKit immédiatement,
+    // sinon iOS tue l'app et finit par ne plus lui délivrer de push.
+    CallKitManager.shared.reportIncomingCallFromPush(
+      pushCallId: pushCallId, callerId: callerId, completion: completion)
 
-  private func isCarPlayActive() -> Bool {
-    return UIScreen.screens.count > 1
-  }
-
-  private func configureAudioForCarPlay() {
-    guard isCarPlayActive() else { return }
-
-    do {
-      let audioSession = AVAudioSession.sharedInstance()
-      try audioSession.setCategory(
-        .playAndRecord,
-        mode: .default,
-        options: [.duckOthers, .defaultToSpeaker]
-      )
-      try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-      print("[CarPlay] Audio configured: speaker forced for hands-free")
-    } catch {
-      print("[CarPlay] Failed to configure audio: \(error.localizedDescription)")
-    }
+    // S'enregistre pour recevoir l'INVITE ; unregister automatique une fois l'appel terminé.
+    PJSIPEngine.shared.registerForIncomingPush()
   }
 }
 
@@ -288,8 +289,9 @@ class VoipChannelHandler {
   }
   
   private func handleSetMuted(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
+    // Flutter envoie "enabled" (voir lib/voip/voip_engine.dart) ; "muted" gardé par compatibilité.
     guard let args = call.arguments as? [String: Any],
-          let muted = args["muted"] as? Bool else {
+          let muted = (args["enabled"] as? Bool) ?? (args["muted"] as? Bool) else {
       throw NSError(domain: "voip", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing muted parameter"])
     }
     try sipManager.setMuted(muted: muted)
@@ -310,7 +312,8 @@ class VoipChannelHandler {
   }
   
   private func handleGetFcmToken(result: @escaping FlutterResult) throws {
-    result(nil)
+    // Sur iOS, c'est le jeton PushKit (VoIP) qui sert à réveiller l'app.
+    result(UserDefaults.standard.string(forKey: AppDelegate.voipTokenKey))
   }
   
   private func handleSubscribePresence(_ call: FlutterMethodCall, result: @escaping FlutterResult) throws {
@@ -411,6 +414,7 @@ class SipAccountManager {
   
   func setMuted(muted: Bool) throws {
     print("[SipAccountManager] Setting muted: \(muted)")
+    pjsipEngine.setMuted(muted)
   }
   
   func refreshAudio() throws {

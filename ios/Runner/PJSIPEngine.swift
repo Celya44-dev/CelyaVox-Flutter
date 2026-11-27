@@ -1,137 +1,445 @@
 import Foundation
+import UIKit
+import Flutter
+import CallKit
+import AVFoundation
+
+// MARK: - Event bridge (natif -> Flutter, canal "voip_events")
+
+/// Envoie les évènements au même format que la version Android
+/// (voir lib/voip/voip_events.dart). Seuls les types connus de Dart doivent être émis.
+final class VoipEventBridge {
+    static let shared = VoipEventBridge()
+
+    private var sink: FlutterEventSink?
+
+    func setSink(_ sink: FlutterEventSink?) {
+        self.sink = sink
+        if sink != nil {
+            // Flutter vient de s'abonner (ex. app lancée par un push puis ouverte) :
+            // on lui renvoie l'état courant.
+            PJSIPEngine.shared.replayStateToFlutter()
+        }
+    }
+
+    func emit(_ event: [String: Any]) {
+        let send = { [weak self] in
+            guard let sink = self?.sink else {
+                print("[VoipEventBridge] No Flutter listener, dropping event: \(event["type"] ?? "?")")
+                return
+            }
+            sink(event)
+        }
+        if Thread.isMainThread { send() } else { DispatchQueue.main.async(execute: send) }
+    }
+}
+
+// MARK: - PJSIP engine
 
 class PJSIPEngine {
     static let shared = PJSIPEngine()
-    
+
     private var isInitialized = false
     private var isRegistered = false
     private var lastRegisteredDomain = ""
-    
-    var onEvent: ((String, String) -> Void)?
-    
+
+    /// Unregister demandé (app en arrière-plan / veille / réveil par push) mais reporté
+    /// car un appel était en cours.
+    private var unregisterPending = false
+
+    /// Tâche d'arrière-plan qui laisse à iOS le temps d'envoyer le REGISTER Expires: 0
+    /// avant de suspendre l'app.
+    private var unregisterBgTask: UIBackgroundTaskIdentifier = .invalid
+
+    /// Délai après la fin d'un appel avant de vérifier s'il faut se désenregistrer.
+    private let callEndGraceDelay: TimeInterval = 1.5
+    /// Durée maximale de la tâche d'arrière-plan si le serveur ne répond pas.
+    private let unregisterBgTimeout: TimeInterval = 10
+    /// Après un push, délai au-delà duquel on se désenregistre si aucun appel n'est en cours.
+    private let pushIdleTimeout: TimeInterval = 45
+
+    /// Dernier état d'enregistrement envoyé à Flutter (rejoué à l'abonnement).
+    private var lastRegistrationMessage: String?
+
+    /// Un appel, indexé par son numéro d'appel PJSIP (callId, 0..3, réattribué en tourniquet).
+    private struct CallInfo {
+        let callId: Int
+        var caller: CallerParts
+        let isIncoming: Bool
+        /// En-tête SIP Call-ID de l'INVITE (vide pour un appel sortant).
+        var sipCallId: String = ""
+        /// En-tête X-Push-Call-Id de l'INVITE (= "callId" du push), vide si absent.
+        var pushCallId: String = ""
+        var connected = false
+
+        /// Champs appelant envoyés à Flutter (même format qu'Android).
+        var callerFields: [String: Any] {
+            return [
+                "callerId": caller.display,
+                "callerName": caller.name,
+                "callerNumber": caller.number,
+                "sipCallId": sipCallId,
+                "pushCallId": pushCallId,
+            ]
+        }
+    }
+
+    /// Appelant extrait de l'INVITE : texte affiché, nom et numéro séparés.
+    struct CallerParts {
+        var display: String
+        var name: String
+        var number: String
+    }
+    private var calls: [Int: CallInfo] = [:]
+
     init() {
         print("[PJSIPEngine] Initializing...")
+
+        // Callbacks PJSIP (thread PJSIP) -> main thread.
+        // Les chaînes C ne sont valides que pendant le callback : copie immédiate.
+        PJSIPSetCallbacks(
+            { statusCode, registeredFlag in
+                DispatchQueue.main.async {
+                    PJSIPEngine.shared.handleRegState(statusCode: Int(statusCode), registered: registeredFlag != 0)
+                }
+            },
+            { callId, remoteInfoPtr, sipCallIdPtr, pushCallIdPtr in
+                let remoteInfo = remoteInfoPtr.map { String(cString: $0) } ?? ""
+                let sipCallId = sipCallIdPtr.map { String(cString: $0) } ?? ""
+                let pushCallId = pushCallIdPtr.map { String(cString: $0) } ?? ""
+                DispatchQueue.main.async {
+                    PJSIPEngine.shared.handleIncomingCall(
+                        callId: Int(callId), remoteInfo: remoteInfo,
+                        sipCallId: sipCallId, pushCallId: pushCallId)
+                }
+            },
+            { callId, state, lastStatus, statusTextPtr in
+                let statusText = statusTextPtr.map { String(cString: $0) } ?? ""
+                DispatchQueue.main.async {
+                    PJSIPEngine.shared.handleCallState(
+                        callId: Int(callId), state: state, lastStatus: Int(lastStatus), statusText: statusText)
+                }
+            }
+        )
+
+        // Filet de sécurité natif : ne dépend pas de l'aller-retour vers Flutter,
+        // qui peut ne pas aboutir avant la suspension de l'app.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            print("[PJSIPEngine] App entered background -> unregister")
+            _ = PJSIPEngine.shared.unregister()
+        }
     }
-    
+
     // MARK: - Initialization
-    
+
     @discardableResult
     func initializeEngine() -> Bool {
         if isInitialized {
             print("[PJSIPEngine] Already initialized")
             return true
         }
-        
+
         print("[PJSIPEngine] Starting initialization...")
-        
+
         let status = PJSIPInit()
         guard status == 0 else {
             print("[PJSIPEngine] ❌ PJSIPInit failed: \(status)")
             return false
         }
-        
+
         print("[PJSIPEngine] ✓ Engine initialized successfully")
         isInitialized = true
         return true
     }
-    
+
     // MARK: - Registration
-    
+
     @discardableResult
     func register(username: String, password: String, domain: String, proxy: String = "") -> Bool {
         print("[PJSIPEngine] Registering: \(username)@\(domain)")
-        
+
+        // Retour au premier plan : annule tout unregister en attente.
+        unregisterPending = false
+
         // Check if already registered to the same account
         let currentAccount = "\(username)@\(domain)"
         if isRegistered && lastRegisteredDomain == currentAccount {
             print("[PJSIPEngine] ⚠️ Already registered to \(currentAccount), skipping duplicate registration")
+            if let message = lastRegistrationMessage {
+                VoipEventBridge.shared.emit(["type": "registration", "message": message])
+            }
             return true
         }
-        
+
         // If registered to different account, unregister first
         if isRegistered && lastRegisteredDomain != currentAccount {
             print("[PJSIPEngine] Unregistering previous account: \(lastRegisteredDomain)")
             let _ = unregister()
         }
-        
+
         // Ensure initialized
         if !isInitialized {
             let _ = initializeEngine()
         }
-        
+
         let status = PJSIPRegisterAccount(
             username,
             password,
             domain,
             proxy.isEmpty ? "" : proxy
         )
-        
+
         guard status == 0 else {
             print("[PJSIPEngine] ❌ PJSIPRegisterAccount failed: \(status)")
             isRegistered = false
             return false
         }
-        
-        print("[PJSIPEngine] ✓ Account registered successfully")
+
+        // Le résultat réel (200 OK, 401, 403...) arrive via handleRegState.
+        print("[PJSIPEngine] ✓ REGISTER sent")
         isRegistered = true
         lastRegisteredDomain = currentAccount
-        
-        onEvent?("registration", "200 OK")
         return true
     }
-    
+
+    /// Enregistrement déclenché par un push VoIP. Si l'app est en arrière-plan,
+    /// l'unregister sera envoyé automatiquement dès que plus aucun appel n'est en cours.
+    func registerForIncomingPush() {
+        let provisioning = ProvisioningManagerStub.shared
+        guard let username = provisioning.getUsername(),
+              let password = provisioning.getPassword(),
+              let domain = provisioning.getDomain() else {
+            print("[PJSIPEngine] Push register skipped: missing provisioning data")
+            return
+        }
+        guard register(username: username, password: password, domain: domain) else { return }
+        if UIApplication.shared.applicationState != .active {
+            print("[PJSIPEngine] Push registration in background: unregister scheduled once idle")
+            unregisterPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + pushIdleTimeout) { [weak self] in
+                self?.runPendingUnregisterCheck()
+            }
+        }
+    }
+
     @discardableResult
     func unregister() -> Bool {
         print("[PJSIPEngine] Unregistering...")
-        
+
         guard isInitialized else {
             print("[PJSIPEngine] ❌ Engine not initialized")
             return false
         }
-        
+
+        // Appel en cours : on reporte l'unregister à la fin de l'appel.
+        let activeCalls = PJSIPGetActiveCallCount()
+        if activeCalls > 0 {
+            print("[PJSIPEngine] Unregister deferred: \(activeCalls) call(s) in progress")
+            unregisterPending = true
+            return true
+        }
+        unregisterPending = false
+
+        // Flutter envoie plusieurs transitions (inactive, paused...) : un seul unregister suffit.
+        guard isRegistered else {
+            print("[PJSIPEngine] Already unregistered, skipping")
+            return true
+        }
+
+        beginUnregisterBackgroundTask()
         let status = PJSIPUnregister()
         if status == 0 {
             print("[PJSIPEngine] ✓ Unregistration sent")
             isRegistered = false
-            onEvent?("registration", "unregistered")
+            // La tâche d'arrière-plan sera terminée à la réponse du serveur (handleRegState).
             return true
         } else {
             print("[PJSIPEngine] ❌ PJSIPUnregister failed: \(status)")
+            endUnregisterBackgroundTask()
             return false
         }
     }
-    
+
+    // MARK: - Native callbacks (main thread)
+
+    private func handleRegState(statusCode: Int, registered: Bool) {
+        print("[PJSIPEngine] Registration state: code=\(statusCode) registered=\(registered)")
+        // Ne pas envoyer "200" pour un unregister réussi : Flutter le prendrait pour un enregistrement.
+        let message: String
+        if registered {
+            message = "\(statusCode) OK"
+        } else if (200..<300).contains(statusCode) {
+            message = "0 Unregistered"
+        } else {
+            message = "\(statusCode) Registration failed"
+        }
+        lastRegistrationMessage = message
+        VoipEventBridge.shared.emit(["type": "registration", "message": message])
+
+        // Réponse du serveur reçue : l'unregister est terminé (ou a échoué), iOS peut suspendre l'app.
+        if !registered && unregisterBgTask != .invalid {
+            endUnregisterBackgroundTask()
+        }
+    }
+
+    private func handleIncomingCall(callId: Int, remoteInfo: String, sipCallId: String, pushCallId: String) {
+        let caller = PJSIPEngine.parseCallerInfo(remoteInfo)
+        let callerId = caller.display
+        print("[PJSIPEngine] Incoming call \(callId) from \"\(callerId)\" (raw: \(remoteInfo), Call-ID: \(sipCallId), X-Push-Call-Id: \(pushCallId))")
+        let call = CallInfo(callId: callId, caller: caller, isIncoming: true,
+                            sipCallId: sipCallId, pushCallId: pushCallId)
+        calls[callId] = call
+
+        let appActive = UIApplication.shared.applicationState == .active
+        let managedByCallKit = CallKitManager.shared.handleIncomingSipCall(
+            pjsipCallId: callId, callerId: callerId, callerNumber: caller.number,
+            pushCallId: pushCallId, appActive: appActive)
+        print("[PJSIPEngine] Incoming call \(callId) managedByCallKit=\(managedByCallKit)")
+
+        // Comme sur Android, Flutter est toujours prévenu (écran d'appel entrant si l'app est ouverte).
+        VoipEventBridge.shared.emit(
+            ["type": "incoming_call", "callId": String(callId)].merging(call.callerFields) { a, _ in a })
+    }
+
+    private func handleCallState(callId: Int, state: Int32, lastStatus: Int, statusText: String) {
+        switch state {
+        case PJSIP_WRAPPER_CALL_RINGING:
+            VoipEventBridge.shared.emit(["type": "call_ringing", "callId": String(callId)])
+
+        case PJSIP_WRAPPER_CALL_CONNECTED:
+            calls[callId]?.connected = true
+            CallKitManager.shared.sipCallConnected(pjsipCallId: callId)
+            var event: [String: Any] = ["type": "call_connected", "callId": String(callId)]
+            if let call = calls[callId] {
+                event.merge(call.callerFields) { a, _ in a }
+            }
+            VoipEventBridge.shared.emit(event)
+
+        case PJSIP_WRAPPER_CALL_DISCONNECTED:
+            let reason = "\(lastStatus) \(statusText)"
+            CallKitManager.shared.sipCallEnded(pjsipCallId: callId, lastStatus: lastStatus)
+            calls.removeValue(forKey: callId)
+            VoipEventBridge.shared.emit([
+                "type": "call_ended",
+                "callId": String(callId),
+                "reason": reason,
+            ])
+            handleCallEnded(callId: callId)
+
+        default:
+            break
+        }
+    }
+
+    /// Renvoie à Flutter l'état courant quand il s'abonne aux évènements.
+    func replayStateToFlutter() {
+        if let message = lastRegistrationMessage {
+            VoipEventBridge.shared.emit(["type": "registration", "message": message])
+        }
+        for call in calls.values where call.connected {
+            VoipEventBridge.shared.emit(
+                ["type": "call_connected", "callId": String(call.callId)].merging(call.callerFields) { a, _ in a })
+        }
+    }
+
+    private func handleCallEnded(callId: Int) {
+        print("[PJSIPEngine] Call \(callId) ended (unregisterPending=\(unregisterPending))")
+        guard unregisterPending else { return }
+        // Laisse PJSIP libérer l'appel et l'app revenir éventuellement au premier plan.
+        DispatchQueue.main.asyncAfter(deadline: .now() + callEndGraceDelay) { [weak self] in
+            self?.runPendingUnregisterCheck()
+        }
+    }
+
+    private func runPendingUnregisterCheck() {
+        guard unregisterPending else { return }
+        if UIApplication.shared.applicationState == .active {
+            print("[PJSIPEngine] Pending unregister cancelled: app is active")
+            unregisterPending = false
+            return
+        }
+        if PJSIPGetActiveCallCount() > 0 {
+            // Sera re-vérifié à la fin du prochain appel.
+            print("[PJSIPEngine] Pending unregister still deferred: call in progress")
+            return
+        }
+        print("[PJSIPEngine] Sending pending unregister (app in background, no call)")
+        _ = unregister()
+    }
+
+    // MARK: - Background task
+
+    private func beginUnregisterBackgroundTask() {
+        endUnregisterBackgroundTask()
+        let task = UIApplication.shared.beginBackgroundTask(withName: "SIPUnregister") { [weak self] in
+            print("[PJSIPEngine] Unregister background task expired")
+            self?.endUnregisterBackgroundTask()
+        }
+        unregisterBgTask = task
+        print("[PJSIPEngine] Unregister background task started (\(task.rawValue))")
+        // Garde-fou si le serveur ne répond jamais.
+        DispatchQueue.main.asyncAfter(deadline: .now() + unregisterBgTimeout) { [weak self] in
+            guard let self = self, self.unregisterBgTask == task else { return }
+            print("[PJSIPEngine] Unregister background task timeout")
+            self.endUnregisterBackgroundTask()
+        }
+    }
+
+    private func endUnregisterBackgroundTask() {
+        guard unregisterBgTask != .invalid else { return }
+        print("[PJSIPEngine] Unregister background task ended (\(unregisterBgTask.rawValue))")
+        UIApplication.shared.endBackgroundTask(unregisterBgTask)
+        unregisterBgTask = .invalid
+    }
+
     // MARK: - Call Management
-    
+
     func makeCall(to number: String) -> String {
         print("[PJSIPEngine] Making call to: \(number)")
-        
+
         guard isInitialized else {
             print("[PJSIPEngine] ❌ Engine not initialized")
             return "-1"
         }
-        
+
         let callId = PJSIPMakeCall(number)
-        
+
         if callId >= 0 {
             print("[PJSIPEngine] ✓ Call initiated, call ID: \(callId)")
+            let caller = CallerParts(display: number, name: "", number: number)
+            calls[Int(callId)] = CallInfo(callId: Int(callId), caller: caller, isIncoming: false)
+            VoipEventBridge.shared.emit(["type": "outgoing_call", "callId": String(callId)])
             return String(callId)
         } else {
             print("[PJSIPEngine] ❌ PJSIPMakeCall failed")
             return "-1"
         }
     }
-    
+
     func acceptCall(callId: String) -> Bool {
         guard let call_id = Int32(callId) else {
             print("[PJSIPEngine] ❌ Invalid call ID: \(callId)")
             return false
         }
-        
-        print("[PJSIPEngine] Accepting call: \(call_id)")
-        
-        let status = PJSIPAcceptCall(call_id)
-        
+
+        // Appel affiché par CallKit : la réponse doit passer par CallKit
+        // (il active la session audio puis appelle answerSipCall).
+        if CallKitManager.shared.requestAnswer(pjsipCallId: Int(call_id)) {
+            print("[PJSIPEngine] Answer requested through CallKit for call \(call_id)")
+            return true
+        }
+        return answerSipCall(Int(call_id))
+    }
+
+    /// Répond réellement à l'appel SIP (200 OK).
+    @discardableResult
+    func answerSipCall(_ callId: Int) -> Bool {
+        print("[PJSIPEngine] Accepting call: \(callId)")
+        let status = PJSIPAcceptCall(Int32(callId))
         if status == 0 {
             print("[PJSIPEngine] ✓ Call accepted")
             return true
@@ -140,17 +448,25 @@ class PJSIPEngine {
             return false
         }
     }
-    
+
     func hangupCall(callId: String) -> Bool {
         guard let call_id = Int32(callId) else {
             print("[PJSIPEngine] ❌ Invalid call ID: \(callId)")
             return false
         }
-        
-        print("[PJSIPEngine] Hanging up call: \(call_id)")
-        
-        let status = PJSIPHangupCall(call_id)
-        
+
+        if CallKitManager.shared.requestEnd(pjsipCallId: Int(call_id)) {
+            print("[PJSIPEngine] End requested through CallKit for call \(call_id)")
+            return true
+        }
+        return hangupSipCall(Int(call_id))
+    }
+
+    /// Raccroche réellement l'appel SIP (BYE, CANCEL ou 603 Decline selon l'état).
+    @discardableResult
+    func hangupSipCall(_ callId: Int) -> Bool {
+        print("[PJSIPEngine] Hanging up call: \(callId)")
+        let status = PJSIPHangupCall(Int32(callId))
         if status == 0 {
             print("[PJSIPEngine] ✓ Call hung up")
             return true
@@ -159,17 +475,17 @@ class PJSIPEngine {
             return false
         }
     }
-    
+
     func sendDtmf(callId: String, digits: String) -> Bool {
         guard let call_id = Int32(callId) else {
             print("[PJSIPEngine] ❌ Invalid call ID: \(callId)")
             return false
         }
-        
+
         print("[PJSIPEngine] Sending DTMF: \(digits)")
-        
+
         let status = PJSIPSendDTMF(call_id, digits)
-        
+
         if status == 0 {
             print("[PJSIPEngine] ✓ DTMF sent")
             return true
@@ -178,24 +494,376 @@ class PJSIPEngine {
             return false
         }
     }
-    
+
+    func setMuted(_ muted: Bool) {
+        guard isInitialized else { return }
+        let status = PJSIPSetMicMuted(muted ? 1 : 0)
+        print("[PJSIPEngine] Microphone muted=\(muted) status=\(status)")
+    }
+
     // MARK: - Audio Management
-    
+
     func refreshAudio() throws {
         print("[PJSIPEngine] Refreshing audio devices...")
-        
+
         guard isInitialized else {
             print("[PJSIPEngine] ❌ Engine not initialized")
             throw NSError(domain: "PJSIPEngine", code: -1, userInfo: [NSLocalizedDescriptionKey: "Engine not initialized"])
         }
-        
+
         let status = PJSIPRefreshAudio()
-        
+
         guard status == 0 else {
             print("[PJSIPEngine] ❌ PJSIPRefreshAudio failed: \(status)")
             throw NSError(domain: "PJSIPEngine", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Failed to refresh audio devices"])
         }
-        
+
         print("[PJSIPEngine] ✓ Audio devices refreshed")
+    }
+
+    // MARK: - Helpers
+
+    /// "\"Jean Dupont\" <sip:101@domaine>" -> display "Jean Dupont (101)", name "Jean Dupont", number "101"
+    static func parseCallerInfo(_ info: String) -> CallerParts {
+        let trimmed = info.trimmingCharacters(in: .whitespaces)
+        var displayName = ""
+        if let firstQuote = trimmed.firstIndex(of: "\""),
+           let lastQuote = trimmed.lastIndex(of: "\""), firstQuote < lastQuote {
+            displayName = String(trimmed[trimmed.index(after: firstQuote)..<lastQuote])
+                .trimmingCharacters(in: .whitespaces)
+        } else if let lt = trimmed.firstIndex(of: "<") {
+            displayName = String(trimmed[..<lt]).trimmingCharacters(in: .whitespaces)
+        }
+
+        var number = ""
+        if let schemeRange = trimmed.range(of: "sip:") ?? trimmed.range(of: "tel:") {
+            let rest = trimmed[schemeRange.upperBound...]
+            number = String(rest.prefix { $0 != "@" && $0 != ">" && $0 != ";" })
+        }
+
+        let display: String
+        if !displayName.isEmpty && !number.isEmpty && displayName != number {
+            display = "\(displayName) (\(number))"
+        } else if !displayName.isEmpty {
+            display = displayName
+        } else if !number.isEmpty {
+            display = number
+        } else {
+            display = trimmed
+        }
+        return CallerParts(display: display, name: displayName, number: number)
+    }
+}
+
+// MARK: - CallKit
+
+/// Affiche les appels entrants avec l'interface native d'iOS (obligatoire pour les push VoIP)
+/// et fait le lien entre les appels CallKit (UUID) et les appels SIP (call_id PJSIP).
+final class CallKitManager: NSObject, CXProviderDelegate {
+    static let shared = CallKitManager()
+
+    private let provider: CXProvider
+    private let callController = CXCallController()
+
+    /// Délai maximal entre le push et la réception de l'INVITE SIP.
+    private let inviteTimeout: TimeInterval = 15
+
+    private final class Entry {
+        let uuid: UUID
+        var pjsipCallId: Int?
+        var callerId: String
+        var connected = false
+        /// L'utilisateur a décroché avant l'arrivée de l'INVITE.
+        var pendingAnswer: CXAnswerCallAction?
+        /// Fin demandée localement (CallKit le sait déjà, inutile de lui signaler).
+        var endedLocally = false
+        /// "callId" du push (vide si l'appel ne vient pas d'un push).
+        let pushCallId: String
+        /// Numéro de l'appelant annoncé par le push (chiffres seulement).
+        let pushCallerNumber: String
+        let createdAt = Date()
+
+        init(uuid: UUID, pjsipCallId: Int?, callerId: String,
+             pushCallId: String = "", pushCallerNumber: String = "") {
+            self.uuid = uuid
+            self.pjsipCallId = pjsipCallId
+            self.callerId = callerId
+            self.pushCallId = pushCallId
+            self.pushCallerNumber = pushCallerNumber
+        }
+    }
+    private var entries: [UUID: Entry] = [:]
+
+    private override init() {
+        let config = CXProviderConfiguration()
+        config.supportsVideo = false
+        config.maximumCallGroups = 1
+        config.maximumCallsPerCallGroup = 1
+        config.supportedHandleTypes = [.generic, .phoneNumber]
+        config.includesCallsInRecents = true
+        provider = CXProvider(configuration: config)
+        super.init()
+        provider.setDelegate(self, queue: nil) // main queue
+    }
+
+    // MARK: Push VoIP
+
+    /// À appeler pour CHAQUE push VoIP reçu (sinon iOS tue l'app et coupe les push).
+    func reportIncomingCallFromPush(pushCallId: String, callerId: String, completion: @escaping () -> Void) {
+        let uuid = UUID()
+        let entry = Entry(uuid: uuid, pjsipCallId: nil, callerId: callerId,
+                          pushCallId: pushCallId.trimmingCharacters(in: .whitespaces),
+                          pushCallerNumber: CallerNumbers.digits(callerId))
+        entries[uuid] = entry
+        print("[CallKit] Reporting push call \(uuid) pushCallId=\(pushCallId) caller=\"\(callerId)\"")
+
+        provider.reportNewIncomingCall(with: uuid, update: makeUpdate(callerId: callerId)) { [weak self] error in
+            if let error = error {
+                // Ex. "Ne pas déranger", appel bloqué, appel déjà en cours.
+                print("[CallKit] reportNewIncomingCall failed: \(error.localizedDescription)")
+                self?.entries.removeValue(forKey: uuid)
+            }
+            completion()
+        }
+
+        // INVITE jamais reçu (appel annulé avant, réseau...) : on retire l'appel de l'écran.
+        DispatchQueue.main.asyncAfter(deadline: .now() + inviteTimeout) { [weak self] in
+            guard let self = self, let entry = self.entries[uuid], entry.pjsipCallId == nil else { return }
+            print("[CallKit] No SIP INVITE for push call \(uuid), ending it")
+            entry.pendingAnswer?.fail()
+            self.provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
+            self.entries.removeValue(forKey: uuid)
+        }
+    }
+
+    // MARK: SIP -> CallKit
+
+    /// Retourne true si l'appel est (ou sera) géré par CallKit.
+    func handleIncomingSipCall(pjsipCallId: Int, callerId: String, callerNumber: String,
+                               pushCallId: String, appActive: Bool) -> Bool {
+        // INVITE attendu suite à un push : on l'associe à l'appel CallKit déjà affiché.
+        if let entry = matchPendingPush(pushCallId: pushCallId, callerNumber: callerNumber) {
+            entry.pjsipCallId = pjsipCallId
+            if !callerId.isEmpty {
+                entry.callerId = callerId
+                provider.reportCall(with: entry.uuid, updated: makeUpdate(callerId: callerId))
+            }
+            print("[CallKit] SIP call \(pjsipCallId) matched push call \(entry.uuid)")
+            if entry.endedLocally {
+                PJSIPEngine.shared.hangupSipCall(pjsipCallId)
+            } else if let action = entry.pendingAnswer {
+                entry.pendingAnswer = nil
+                answer(entry: entry, action: action)
+            }
+            return true
+        }
+
+        // App ouverte, sans push : l'écran Flutter suffit (comme sur Android).
+        if appActive { return false }
+
+        // App en arrière-plan mais encore enregistrée (ex. appel juste terminé) : CallKit.
+        let uuid = UUID()
+        let entry = Entry(uuid: uuid, pjsipCallId: pjsipCallId, callerId: callerId)
+        entries[uuid] = entry
+        provider.reportNewIncomingCall(with: uuid, update: makeUpdate(callerId: callerId)) { [weak self] error in
+            if let error = error {
+                print("[CallKit] reportNewIncomingCall failed: \(error.localizedDescription)")
+                self?.entries.removeValue(forKey: uuid)
+                PJSIPEngine.shared.hangupSipCall(pjsipCallId)
+            }
+        }
+        return true
+    }
+
+    func sipCallConnected(pjsipCallId: Int) {
+        guard let entry = entry(forSip: pjsipCallId) else { return }
+        entry.connected = true
+    }
+
+    func sipCallEnded(pjsipCallId: Int, lastStatus: Int) {
+        guard let entry = entry(forSip: pjsipCallId) else { return }
+        entries.removeValue(forKey: entry.uuid)
+        entry.pendingAnswer?.fail()
+        if entry.endedLocally { return }
+        let reason: CXCallEndedReason
+        if entry.connected {
+            reason = .remoteEnded
+        } else if lastStatus == 487 {
+            reason = .unanswered          // appelant a raccroché avant la réponse
+        } else {
+            reason = .failed
+        }
+        print("[CallKit] SIP call \(pjsipCallId) ended (status=\(lastStatus)) -> \(reason.rawValue)")
+        provider.reportCall(with: entry.uuid, endedAt: nil, reason: reason)
+    }
+
+    /// Push en attente correspondant à cet INVITE :
+    /// 1. X-Push-Call-Id de l'INVITE == "callId" du push (si les deux sont connus) ;
+    /// 2. sinon, même numéro d'appelant (accepté si l'un des numéros est inconnu).
+    /// Seuls les push reçus depuis moins de `inviteTimeout` sont candidats ; le plus ancien gagne.
+    private func matchPendingPush(pushCallId: String, callerNumber: String) -> Entry? {
+        let now = Date()
+        let headerId = pushCallId.trimmingCharacters(in: .whitespaces)
+        let pending = entries.values
+            .filter { $0.pjsipCallId == nil && now.timeIntervalSince($0.createdAt) <= inviteTimeout }
+            .sorted { $0.createdAt < $1.createdAt }
+
+        let match = pending.first { entry in
+            if !headerId.isEmpty && !entry.pushCallId.isEmpty {
+                return entry.pushCallId == headerId
+            }
+            return CallerNumbers.match(entry.pushCallerNumber, callerNumber, acceptIfUnknown: true)
+        }
+        print("[CallKit] matchPendingPush header=\(headerId) number=\(callerNumber) " +
+              "pending=\(pending.count) -> \(match?.uuid.uuidString ?? "none")")
+        return match
+    }
+
+    // MARK: Flutter -> CallKit
+
+    /// Si l'appel est géré par CallKit, demande la réponse via CallKit et retourne true.
+    func requestAnswer(pjsipCallId: Int) -> Bool {
+        guard let entry = entry(forSip: pjsipCallId) else { return false }
+        request(CXAnswerCallAction(call: entry.uuid)) {
+            PJSIPEngine.shared.answerSipCall(pjsipCallId)
+        }
+        return true
+    }
+
+    /// Si l'appel est géré par CallKit, demande la fin via CallKit et retourne true.
+    func requestEnd(pjsipCallId: Int) -> Bool {
+        guard let entry = entry(forSip: pjsipCallId) else { return false }
+        request(CXEndCallAction(call: entry.uuid)) {
+            PJSIPEngine.shared.hangupSipCall(pjsipCallId)
+        }
+        return true
+    }
+
+    private func request(_ action: CXCallAction, fallback: @escaping () -> Void) {
+        callController.request(CXTransaction(action: action)) { error in
+            if let error = error {
+                print("[CallKit] Transaction failed: \(error.localizedDescription), falling back to PJSIP")
+                DispatchQueue.main.async(execute: fallback)
+            }
+        }
+    }
+
+    // MARK: CXProviderDelegate
+
+    func providerDidReset(_ provider: CXProvider) {
+        print("[CallKit] Provider reset")
+        for entry in entries.values {
+            if let pjsipCallId = entry.pjsipCallId { PJSIPEngine.shared.hangupSipCall(pjsipCallId) }
+        }
+        entries.removeAll()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        guard let entry = entries[action.callUUID] else { action.fail(); return }
+        if entry.pjsipCallId == nil {
+            // INVITE pas encore reçu : on répondra dès son arrivée.
+            print("[CallKit] Answer before INVITE, waiting for SIP call")
+            entry.pendingAnswer = action
+            return
+        }
+        answer(entry: entry, action: action)
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        guard let entry = entries[action.callUUID] else { action.fulfill(); return }
+        entry.endedLocally = true
+        entry.pendingAnswer?.fail()
+        entry.pendingAnswer = nil
+        if let pjsipCallId = entry.pjsipCallId {
+            PJSIPEngine.shared.hangupSipCall(pjsipCallId)
+        } else {
+            // Refusé avant l'INVITE : il sera rejeté à son arrivée (handleIncomingSipCall).
+            print("[CallKit] Declined before INVITE")
+        }
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        PJSIPEngine.shared.setMuted(action.isMuted)
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXPlayDTMFCallAction) {
+        guard let entry = entries[action.callUUID], let pjsipCallId = entry.pjsipCallId else { action.fail(); return }
+        _ = PJSIPEngine.shared.sendDtmf(callId: String(pjsipCallId), digits: action.digits)
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+        action.fail() // mise en attente non supportée
+    }
+
+    func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        // CallKit a activé la session audio : PJSIP peut ouvrir le micro / haut-parleur.
+        print("[CallKit] Audio session activated")
+        try? PJSIPEngine.shared.refreshAudio()
+    }
+
+    func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        print("[CallKit] Audio session deactivated")
+        _ = PJSIPSetNoSoundDevice()
+    }
+
+    // MARK: Helpers
+
+    private func answer(entry: Entry, action: CXAnswerCallAction) {
+        guard let pjsipCallId = entry.pjsipCallId else { action.fail(); return }
+        configureAudioSession()
+        if PJSIPEngine.shared.answerSipCall(pjsipCallId) {
+            action.fulfill()
+        } else {
+            action.fail()
+        }
+    }
+
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
+        } catch {
+            print("[CallKit] Audio session configuration failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func entry(forSip pjsipCallId: Int) -> Entry? {
+        return entries.values.first { $0.pjsipCallId == pjsipCallId }
+    }
+
+    private func makeUpdate(callerId: String) -> CXCallUpdate {
+        let update = CXCallUpdate()
+        let display = callerId.isEmpty ? "Appel entrant" : callerId
+        update.remoteHandle = CXHandle(type: .generic, value: display)
+        update.localizedCallerName = display
+        update.hasVideo = false
+        update.supportsHolding = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsDTMF = true
+        return update
+    }
+}
+
+// MARK: - Caller numbers
+
+/// Comparaison des numéros d'appelant entre le push et l'INVITE (même règle qu'Android).
+enum CallerNumbers {
+    /// Garde uniquement les chiffres : "Jean (+33 6 12 34 56 78)" -> "33612345678".
+    static func digits(_ value: String) -> String {
+        return value.filter { $0.isASCII && $0.isNumber }
+    }
+
+    /// Même numéro ? Égalité stricte, ou mêmes 9 derniers chiffres pour les numéros
+    /// longs (+33 6… et 06… désignent le même numéro).
+    static func match(_ a: String, _ b: String, acceptIfUnknown: Bool) -> Bool {
+        let da = digits(a)
+        let db = digits(b)
+        if da.isEmpty || db.isEmpty { return acceptIfUnknown }
+        if da == db { return true }
+        return da.count >= 9 && db.count >= 9 && da.suffix(9) == db.suffix(9)
     }
 }

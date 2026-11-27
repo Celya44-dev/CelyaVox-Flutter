@@ -52,7 +52,8 @@ class VoipEngine(
     private var ringbackAudioTrack: AudioTrack? = null
     private var ringbackPlaybackThread: Thread? = null
     private var ringbackShouldPlay: Boolean = false
-    private val callerIdMap = mutableMapOf<String, String>()
+    /** Appelant de chaque appel, indexé par le numéro d'appel PJSIP (callId). */
+    private val callerInfoMap = mutableMapOf<String, CallerInfo>()
 
     init {
         messenger?.let { bindEventChannel(it) }
@@ -660,10 +661,26 @@ class VoipEngine(
                 emit(mapOf("type" to "registration", "message" to message))
             }
             "incoming_call" -> {
-                VoipFirebaseService.cancelInviteWaitFallback()
                 val ctx = appContext
-                if (ctx != null) {
-                    VoipFirebaseService.cancelSimpleIncomingNotification(ctx)
+                // message = numéro d'appel PJSIP ; l'appelant et les identifiants viennent de l'INVITE
+                val callerInfo = parseCallerInfo(sipEngine.getCallerInfo(message)).copy(
+                    sipCallId = sipEngine.getSipCallId(message).orEmpty(),
+                    pushCallId = sipEngine.getPushCallId(message).orEmpty(),
+                )
+                callerInfoMap[message] = callerInfo
+
+                // Le push en attente n'est soldé que si CET INVITE lui correspond
+                // (X-Push-Call-Id, sinon numéro de l'appelant). Un autre appel qui arrive
+                // entre-temps ne doit pas annuler la notification de secours du push.
+                val waitingForPush = VoipFirebaseService.isWaitingForInvite
+                val matchesPush = VoipFirebaseService.matchInvite(callerInfo.pushCallId, callerInfo.number)
+                if (matchesPush || !waitingForPush) {
+                    VoipFirebaseService.cancelInviteWaitFallback()
+                    if (ctx != null) {
+                        VoipFirebaseService.cancelSimpleIncomingNotification(ctx)
+                    }
+                } else {
+                    Log.i(TAG, "INVITE $message does not match the pending push; keeping push fallback")
                 }
                 
                 // Check if SIP account is registered before processing incoming call
@@ -675,12 +692,8 @@ class VoipEngine(
                 
                 VoipForegroundService.cancelNoInviteTimeout()
                 if (ctx != null) {
-                    // Get CallerID from SIP INVITE (message = callId)
-                    val rawCallerInfo = sipEngine.getCallerInfo(message)
-                    val callerId = parseCallerInfo(rawCallerInfo)
-                    // Store CallerID for this call
-                    callerIdMap[message] = callerId
-                    Log.i(TAG, "INCOMING_CALL: callId=$message, callerId=\"$callerId\"")
+                    val callerId = callerInfo.display
+                    Log.i(TAG, "INCOMING_CALL: callId=$message, caller=$callerInfo")
                     
                     // Always notify Flutter about the incoming call
                     incomingCall(message, callerId)
@@ -746,14 +759,6 @@ class VoipEngine(
                 VoipConnectionService.markCallEnded(callId)
                 callEnded(callId, reason)
             }
-            "call_cancelled" -> {
-                val ctx = appContext
-                if (ctx != null) {
-                    handleCallCancelled(ctx, message)
-                } else {
-                    Log.w(TAG, "appContext is null, cannot handle call cancellation")
-                }
-            }
             "presence_updated" -> {
                 // Message format: "contact:status" (contact is already provided by native code)
                 Log.i(TAG, ">>> presence_updated event: message=$message")
@@ -797,8 +802,19 @@ class VoipEngine(
             mapOf(
                 "type" to "incoming_call",
                 "callId" to callId,
-                "callerId" to (callerId ?: ""),
-            )
+            ) + callerFields(callId, callerId)
+        )
+    }
+
+    /** callerId (affichage), callerName, callerNumber, sipCallId pour Flutter. */
+    private fun callerFields(callId: String, fallbackDisplay: String? = null): Map<String, String> {
+        val info = callerInfoMap[callId]
+        return mapOf(
+            "callerId" to (info?.display ?: fallbackDisplay ?: ""),
+            "callerName" to (info?.name ?: ""),
+            "callerNumber" to (info?.number ?: ""),
+            "sipCallId" to (info?.sipCallId ?: ""),
+            "pushCallId" to (info?.pushCallId ?: ""),
         )
     }
 
@@ -809,14 +825,12 @@ class VoipEngine(
             return
         }
         Log.i(TAG, "Emitting call_connected to Flutter callId=$callId")
-        val callerId = callerIdMap.getOrDefault(callId, "")
-        Log.i(TAG, "callConnected: callId=$callId, callerId=\"$callerId\"")
+        Log.i(TAG, "callConnected: callId=$callId, caller=${callerInfoMap[callId]}")
         emit(
             mapOf(
                 "type" to "call_connected",
                 "callId" to callId,
-                "callerId" to callerId,
-            )
+            ) + callerFields(callId)
         )
     }
 
@@ -824,8 +838,11 @@ class VoipEngine(
         appContext?.let { ctx ->
             stopInAppRinging()
             VoipForegroundService.stop(ctx)
-            VoipFirebaseService.cancelInviteWaitFallback()
-            VoipFirebaseService.cancelSimpleIncomingNotification(ctx)
+            // Un push peut attendre l'INVITE d'un AUTRE appel : ne pas l'annuler dans ce cas.
+            if (!VoipFirebaseService.isWaitingForInvite) {
+                VoipFirebaseService.cancelInviteWaitFallback()
+                VoipFirebaseService.cancelSimpleIncomingNotification(ctx)
+            }
             
             // Check if this is a call cancellation (487 Request Terminated) and app was woken by FCM
             val isRequestTerminated = reason?.contains("487") == true
@@ -834,8 +851,8 @@ class VoipEngine(
                 val wasWokenByFcm = VoipFirebaseService.consumeFcmWakeup()
                 if (wasWokenByFcm) {
                     // Get CallerID from SIP call info and parse it
-                    val rawCallerInfo = sipEngine.getCallerInfo(callId) ?: ""
-                    val callerId = parseCallerInfo(rawCallerInfo)
+                    val callerId = callerInfoMap[callId]?.display
+                        ?: parseCallerInfo(sipEngine.getCallerInfo(callId)).display
                     VoipFirebaseService.showCancelledCallNotification(ctx, reason ?: "Appel annulé", callerId)
                     
                     // Send minimize app broadcast after a delay to allow CallActivity to close first
@@ -879,7 +896,7 @@ class VoipEngine(
             }
         }
         // Clean up stored CallerID
-        callerIdMap.remove(callId)
+        callerInfoMap.remove(callId)
         emit(
             mapOf(
                 "type" to "call_ended",
@@ -896,24 +913,6 @@ class VoipEngine(
                 "type" to "navigate_to_call_history",
             )
         )
-    }
-
-    private fun handleCallCancelled(context: Context, message: String) {
-        
-        // Only handle cancellation if app was woken up by FCM push
-        val wasWokenByFcm = VoipFirebaseService.consumeFcmWakeup()
-        if (!wasWokenByFcm) {
-            return
-        }
-        
-        // Always show notification for call cancellation after FCM wakeup
-        VoipFirebaseService.showCancelledCallNotification(context, message)
-        
-        // Minimize the app to background
-        val intent = Intent(ACTION_MINIMIZE_APP).apply {
-            setPackage(context.packageName)
-        }
-        context.sendBroadcast(intent)
     }
 
     private fun startIncomingCallActivity(context: Context, callId: String, callerId: String?): Boolean {
@@ -950,13 +949,11 @@ class VoipEngine(
         val pendingConnected = pendingConnectedCallId
         if (!pendingConnected.isNullOrBlank()) {
             Log.i(TAG, "Replaying pending call_connected to Flutter callId=$pendingConnected")
-            val callerId = callerIdMap.getOrDefault(pendingConnected, "")
             emit(
                 mapOf(
                     "type" to "call_connected",
                     "callId" to pendingConnected,
-                    "callerId" to callerId,
-                )
+                ) + callerFields(pendingConnected)
             )
             pendingConnectedCallId = null
         }
@@ -971,40 +968,34 @@ class VoipEngine(
      * Format SIP: "Display Name" <sip:number@domain> ou sip:number@domain
      * Retourne une string formatée: "Display Name" ou "Number" ou "Display Name (Number)"
      */
-    private fun parseCallerInfo(rawCallerInfo: String?): String {
-        if (rawCallerInfo.isNullOrBlank()) return ""
-        
+    private fun parseCallerInfo(rawCallerInfo: String?): CallerInfo {
+        if (rawCallerInfo.isNullOrBlank()) return CallerInfo()
+
         val info = rawCallerInfo.trim()
-        
-        // Extraire le Display Name (avant <)
+
+        // Nom affiché (avant <), sans guillemets
         val displayName = if (info.contains("<")) {
-            val before = info.substringBefore("<").trim()
-            // Supprimer les guillemets
-            before.replace("\"", "").replace("'", "")
+            info.substringBefore("<").trim().replace("\"", "").replace("'", "").trim()
         } else {
             ""
         }
-        
-        // Extraire le numéro (entre <...> ou après sip:/tel:)
+
+        // Numéro (après sip:/tel:, jusqu'à @ ; ou >)
         val number = when {
-            info.contains("tel:") -> {
-                // Format: tel:+33612345678 ou <tel:+33612345678>
-                info.substringAfter("tel:").substringBefore(">").substringBefore(";")
-            }
-            info.contains("sip:") -> {
-                // Format: sip:0612345678@example.com ou <sip:0612345678@example.com>
-                info.substringAfter("sip:").substringBefore("@").substringBefore(";")
-            }
+            info.contains("tel:") ->
+                info.substringAfter("tel:").substringBefore(">").substringBefore(";").trim()
+            info.contains("sip:") ->
+                info.substringAfter("sip:").substringBefore("@").substringBefore(";").substringBefore(">").trim()
             else -> ""
         }
-        
-        // Retourner le résultat formaté
-        return when {
-            displayName.isNotBlank() && number.isNotBlank() -> "$displayName ($number)"
+
+        val display = when {
+            displayName.isNotBlank() && number.isNotBlank() && displayName != number -> "$displayName ($number)"
             displayName.isNotBlank() -> displayName
             number.isNotBlank() -> number
             else -> info
         }
+        return CallerInfo(display = display, name = displayName, number = number)
     }
 
     companion object {
@@ -1030,3 +1021,18 @@ class VoipEngine(
         }
     }
 }
+
+/**
+ * Appelant d'un appel entrant, extrait de l'INVITE.
+ * - display : texte à afficher, ex. "Jean (101)" (envoyé à Flutter sous la clé "callerId")
+ * - name / number : séparés, pour la recherche dans les contacts
+ * - sipCallId : en-tête SIP Call-ID de l'INVITE (≠ callId = numéro d'appel PJSIP 0..3)
+ * - pushCallId : en-tête X-Push-Call-Id de l'INVITE (= "callId" du push), vide si absent
+ */
+data class CallerInfo(
+    val display: String = "",
+    val name: String = "",
+    val number: String = "",
+    val sipCallId: String = "",
+    val pushCallId: String = "",
+)

@@ -7,14 +7,32 @@ import '../log/app_logger.dart';
 import '../voip/voip_engine.dart';
 import '../voip/voip_events.dart';
 import '../platform/microphone_permission.dart';
+import 'call_screens.dart';
 import 'dialpad_page.dart';
 
 class InCallPage extends StatefulWidget {
-  const InCallPage({super.key, required this.engine, required this.callId, this.callerId = ''});
+  const InCallPage({
+    super.key,
+    required this.engine,
+    required this.callId,
+    this.callerId = '',
+    this.callerNumber = '',
+    this.isOutgoing = false,
+  });
 
   final VoipEngine engine;
+
+  /// Numéro d'appel PJSIP ("0".."3") : sert à raccrocher, DTMF, et à filtrer les évènements.
   final String callId;
+
+  /// Appelant déjà mis en forme pour l'affichage (ex. "Jean (101)"), ou numéro composé.
   final String callerId;
+
+  /// Numéro seul, pour retrouver le contact enregistré.
+  final String callerNumber;
+
+  /// Appel sortant : seul cas où l'on joue la tonalité de retour d'appel.
+  final bool isOutgoing;
 
   @override
   State<InCallPage> createState() => _InCallPageState();
@@ -28,7 +46,6 @@ class _InCallPageState extends State<InCallPage> {
   bool _showDtmf = false;
   bool _bluetoothAvailable = false;
   String _bluetoothName = '';
-  String _activeCallId = '';
   String _activeCallerId = '';
   String? _savedContactName;
   StreamSubscription<VoipEvent>? _eventsSub;
@@ -36,9 +53,10 @@ class _InCallPageState extends State<InCallPage> {
   @override
   void initState() {
     super.initState();
-    _activeCallId = widget.callId;
     _activeCallerId = widget.callerId;
-    AppLogger.instance.log('>>> InCallPage.initState: callId=${widget.callId}, callerId=${widget.callerId}, parseResult=${_parseCallerInfo(widget.callerId)}');
+    // Si l'écran a été ouvert sans réservation (ex. chemin non prévu), on réserve quand même.
+    CallScreens.claim(widget.callId);
+    AppLogger.instance.log('>>> InCallPage.initState: callId=${widget.callId}, callerId=${widget.callerId}, outgoing=${widget.isOutgoing}');
     _ensureMicPermission();
     _loadBluetoothAvailability();
     _loadSavedContact();
@@ -49,6 +67,7 @@ class _InCallPageState extends State<InCallPage> {
   void dispose() {
     _eventsSub?.cancel();
     _stopRinging();
+    CallScreens.release(widget.callId);
     super.dispose();
   }
 
@@ -76,7 +95,9 @@ class _InCallPageState extends State<InCallPage> {
   }
 
   Future<void> _loadSavedContact() async {
-    final number = _displayNumber(_activeCallerId.isNotEmpty ? _activeCallerId : widget.callId);
+    final number = widget.callerNumber.isNotEmpty
+        ? widget.callerNumber
+        : _displayNumber(_activeCallerId);
     if (number.isEmpty) return;
     try {
       final saved = await SavedContactsStore.load();
@@ -100,46 +121,25 @@ class _InCallPageState extends State<InCallPage> {
     return atIndex > 0 ? value.substring(0, atIndex) : value;
   }
 
-  /// Formate le CallerID SIP brut en affichant nom et numéro.
-  /// Exemples:
-  /// - "John Doe" <sip:0612345678@example.com> → "John Doe (0612345678)"
-  /// - sip:0612345678@example.com → "0612345678"
-  String _parseCallerInfo(String raw) {
-    if (raw.isEmpty) return '';
-    
-    final info = raw.trim();
-    
-    // Extraire le Display Name (avant <)
-    final displayName = info.contains('<')
-        ? info.substring(0, info.indexOf('<')).trim().replaceAll('"', '').replaceAll("'", '')
-        : '';
-    
-    // Extraire le numéro
-    final number = info.contains('tel:')
-        ? info.substring(info.indexOf('tel:') + 4).replaceAll(RegExp(r'[>;\s].*'), '')
-        : info.contains('sip:')
-            ? info.substring(info.indexOf('sip:') + 4)
-                .replaceAll('@.*', '')
-                .replaceAll(';.*', '')
-            : '';
-    
-    // Retourner le résultat formaté
-    if (displayName.isNotEmpty && number.isNotEmpty) {
-      return '$displayName ($number)';
-    } else if (displayName.isNotEmpty) {
-      return displayName;
-    } else if (number.isNotEmpty) {
-      return number;
-    }
-    return info;
-  }
-
   void _listenCallUpdates() {
     _eventsSub = VoipEvents.stream.listen((event) {
+      // N'écouter que les évènements de CET appel (un 2e appel peut sonner ou se terminer en parallèle).
+      final eventCallId = switch (event) {
+        CallRingingEvent e => e.callId,
+        CallConnectedEvent e => e.callId,
+        CallEndedEvent e => e.callId,
+        OutgoingCallEvent e => e.callId,
+        _ => null,
+      };
+      if (eventCallId != null && eventCallId != widget.callId) {
+        AppLogger.instance.log('>>> InCallPage(${widget.callId}): ignoring ${event.runtimeType} for callId=$eventCallId');
+        return;
+      }
+
       if (event is CallRingingEvent) {
-        // Outgoing call is ringing (remote party is receiving the call)
-        AppLogger.instance.log('>>> InCallPage.CallRingingEvent: starting ringback tone for callId=${event.callId}');
-        if (mounted) {
+        // L'appelé sonne : tonalité de retour d'appel, uniquement pour un appel sortant.
+        if (mounted && widget.isOutgoing) {
+          AppLogger.instance.log('>>> InCallPage.CallRingingEvent: starting ringback tone for callId=${event.callId}');
           _startRinging(isOutgoing: true);
         }
       } else if (event is CallConnectedEvent) {
@@ -157,9 +157,6 @@ class _InCallPageState extends State<InCallPage> {
             }
           });
         }
-      } else if (event is OutgoingCallEvent) {
-        AppLogger.instance.log('>>> InCallPage.OutgoingCallEvent: callId=${event.callId} (callId is immutable, not updating)');
-        // callId cannot be updated - it's set at initialization
       } else if (event is CallEndedEvent) {
         if (!mounted) return;
         Navigator.of(context).pushAndRemoveUntil(
@@ -221,12 +218,12 @@ class _InCallPageState extends State<InCallPage> {
   }
 
   Future<void> _sendDtmf(String digit) async {
-    if (_activeCallId.isEmpty) {
+    if (widget.callId.isEmpty) {
       _showMessage('CallId indisponible');
       return;
     }
     try {
-      await widget.engine.sendDtmf(_activeCallId, digit);
+      await widget.engine.sendDtmf(widget.callId, digit);
     } catch (e) {
       _showMessage('DTMF échoué: $e');
     }
@@ -234,9 +231,8 @@ class _InCallPageState extends State<InCallPage> {
 
   Future<void> _hangup() async {
     setState(() => _isHangingUp = true);
-    final callId = _activeCallId.isNotEmpty ? _activeCallId : widget.callId;
     try {
-      await widget.engine.hangupCall(callId);
+      await widget.engine.hangupCall(widget.callId);
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
@@ -277,9 +273,8 @@ class _InCallPageState extends State<InCallPage> {
 
   @override
   Widget build(BuildContext context) {
-    final displayText = _activeCallerId.isNotEmpty 
-                  ? _parseCallerInfo(_activeCallerId)
-                  : _displayNumber(widget.callId);
+    // callerId est déjà mis en forme côté natif : pas de nouveau découpage ici.
+    final displayText = _activeCallerId.isNotEmpty ? _activeCallerId : 'Appel en cours';
     AppLogger.instance.log('>>> InCallPage.build: _activeCallerId="$_activeCallerId", displayText="$displayText"');
     return PopScope(
       canPop: false,

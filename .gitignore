@@ -31,3 +31,4 @@ key.properties
 # Config locale
 android/local.properties
 
+.vscode/

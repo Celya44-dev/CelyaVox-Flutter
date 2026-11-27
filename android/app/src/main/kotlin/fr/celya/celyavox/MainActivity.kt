@@ -161,6 +161,7 @@ class MainActivity : FlutterActivity() {
             moveTaskToBack(true)
             return
         }
+        PjsipEngine.instance.appInForeground = true
         if (keepOverLockscreenForCall) {
             applyCallWindowFlags()
         }
@@ -173,6 +174,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        PjsipEngine.instance.appInForeground = false
         requestSipUnregister("onPause")
         super.onPause()
     }

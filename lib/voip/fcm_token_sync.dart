@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -95,6 +96,10 @@ class FcmTokenSync {
       function: 'settoken',
       params: {
         'token_fcm': token,
+        // Sur iOS, le jeton est un jeton PushKit (APNs VoIP), pas un jeton FCM :
+        // le serveur doit envoyer le push via APNs (topic "<bundle id>.voip").
+        if (Platform.isIOS) 'platform': 'ios',
+        if (Platform.isIOS) 'push_type': 'apns_voip',
       },
       includeExtension: true,
     );

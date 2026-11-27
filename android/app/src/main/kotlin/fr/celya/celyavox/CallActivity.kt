@@ -15,8 +15,6 @@ import android.media.RingtoneManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -42,10 +40,8 @@ class CallActivity : AppCompatActivity() {
     private var acceptButton: Button? = null
     private var declineButton: Button? = null
     private var currentCallId: String = ""
+    /** Appelant déjà mis en forme par VoipEngine (ex. "Jean (101)"). */
     private var currentCallerId: String = ""
-    private var waitingNativeCallIdForAccept = false
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var nativeCallIdTimeoutRunnable: Runnable? = null
     private val callEndedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -73,10 +69,6 @@ class CallActivity : AppCompatActivity() {
         applyLockScreenFlags()
         setContentView(buildContentView())
         startRinging()
-        // Start timeout if we have a placeholder callId (waiting for native SIP call)
-        if (isPushPlaceholderCallId(currentCallId)) {
-            startNativeCallIdTimeout()
-        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -95,21 +87,12 @@ class CallActivity : AppCompatActivity() {
         Log.i(TAG, "onNewIntent switching callId=$nextCallId")
         if (nextCallId.isNotEmpty()) currentCallId = nextCallId
         if (nextCallerId.isNotEmpty()) currentCallerId = nextCallerId
-        // Cancel timeout when we receive the native callId
-        if (!isPushPlaceholderCallId(nextCallId)) {
-            cancelNativeCallIdTimeout()
-        }
         acceptButton?.visibility = View.VISIBLE
         declineButton?.text = "Raccrocher"
-        titleView?.text = if (currentCallerId.isNotEmpty()) parseCallerInfo(currentCallerId) else "Appel entrant"
+        titleView?.text = currentCallerId.ifEmpty { "Appel entrant" }
         subtitleView?.text = ""  // No subtitle needed - CallerID in title
         updateAcceptButtonState()
         startRinging()
-        if (waitingNativeCallIdForAccept && !isPushPlaceholderCallId(currentCallId)) {
-            Log.i(TAG, "Native callId received after pending accept, auto-answering callId=$currentCallId")
-            waitingNativeCallIdForAccept = false
-            tryAcceptAndOpenMain(currentCallId)
-        }
     }
 
     override fun onStart() {
@@ -138,7 +121,6 @@ class CallActivity : AppCompatActivity() {
         Log.i(TAG, "onDestroy called, stopping ringing")
         stopRinging()
         isRinging = false
-        cancelNativeCallIdTimeout()
         unregisterCallEndedReceiver()
         super.onDestroy()
     }
@@ -177,47 +159,6 @@ class CallActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Extrait le nom et le numéro du CallerID SIP brut.
-     * Format SIP: "Display Name" <sip:number@domain> ou sip:number@domain
-     * Retourne une string formatée: "Display Name" ou "Number" ou "Display Name (Number)"
-     */
-    private fun parseCallerInfo(rawCallerInfo: String?): String {
-        if (rawCallerInfo.isNullOrBlank()) return ""
-        
-        val info = rawCallerInfo.trim()
-        
-        // Extraire le Display Name (avant <)
-        val displayName = if (info.contains("<")) {
-            val before = info.substringBefore("<").trim()
-            // Supprimer les guillemets
-            before.replace("\"", "").replace("'", "")
-        } else {
-            ""
-        }
-        
-        // Extraire le numéro (entre <...> ou après sip:/tel:)
-        val number = when {
-            info.contains("tel:") -> {
-                // Format: tel:+33612345678 ou <tel:+33612345678>
-                info.substringAfter("tel:").substringBefore(">").substringBefore(";")
-            }
-            info.contains("sip:") -> {
-                // Format: sip:0612345678@example.com ou <sip:0612345678@example.com>
-                info.substringAfter("sip:").substringBefore("@").substringBefore(";")
-            }
-            else -> ""
-        }
-        
-        // Retourner le résultat formaté
-        return when {
-            displayName.isNotBlank() && number.isNotBlank() -> "$displayName ($number)"
-            displayName.isNotBlank() -> displayName
-            number.isNotBlank() -> number
-            else -> info
-        }
-    }
-
     private fun buildContentView(): View {
         val callId = currentCallId
         val callerId = currentCallerId
@@ -236,7 +177,7 @@ class CallActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = if (callerId.isNotEmpty()) parseCallerInfo(callerId) else "Appel entrant"
+            text = callerId.ifEmpty { "Appel entrant" }
             textSize = 22f
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
@@ -280,13 +221,6 @@ class CallActivity : AppCompatActivity() {
                     Log.w(TAG, "Accept clicked with empty callId")
                     return@setOnClickListener
                 }
-                if (isPushPlaceholderCallId(callId)) {
-                    waitingNativeCallIdForAccept = true
-                    isEnabled = false
-                    text = "Connexion..."
-                    Log.w(TAG, "Accept clicked with placeholder callId=$callId; waiting for native callId")
-                    return@setOnClickListener
-                }
                 stopRinging()
                 tryAcceptAndOpenMain(callId)
             }
@@ -298,7 +232,7 @@ class CallActivity : AppCompatActivity() {
             text = "Raccrocher"
             setOnClickListener {
                 val callId = currentCallId
-                val hasNativeCallId = callId.isNotEmpty() && !isPushPlaceholderCallId(callId)
+                val hasNativeCallId = callId.isNotEmpty()
                 if (hasNativeCallId) {
                     Log.i(TAG, "Hangup clicked, ending callId=$callId")
                     stopRinging()
@@ -508,49 +442,21 @@ class CallActivity : AppCompatActivity() {
         }
     }
 
-    private fun isPushPlaceholderCallId(callId: String): Boolean {
-        return callId.startsWith("wake_")
-    }
-
     private fun updateAcceptButtonState() {
         val button = acceptButton ?: return
-        val waitingNative = currentCallId.isBlank() || isPushPlaceholderCallId(currentCallId)
-        if (waitingNative) {
+        if (currentCallId.isBlank()) {
             button.isEnabled = false
             button.text = "Connexion..."
-            Log.i(
-                TAG,
-                "Accept disabled: waiting native SIP callId (currentCallId=$currentCallId placeholder=${isPushPlaceholderCallId(currentCallId)})"
-            )
+            Log.i(TAG, "Accept disabled: no PJSIP callId yet")
             return
         }
         button.isEnabled = true
         button.text = "Répondre"
-        Log.i(TAG, "Accept enabled with native callId=$currentCallId")
-    }
-
-    private fun startNativeCallIdTimeout() {
-        cancelNativeCallIdTimeout()
-        nativeCallIdTimeoutRunnable = Runnable {
-            Log.w(TAG, "Native callId timeout reached (5s) with placeholder callId=$currentCallId; closing CallActivity")
-            stopRinging()
-            finish()
-        }
-        mainHandler.postDelayed(nativeCallIdTimeoutRunnable!!, NATIVE_CALL_ID_TIMEOUT_MS)
-        Log.i(TAG, "Started native callId timeout (${NATIVE_CALL_ID_TIMEOUT_MS}ms)")
-    }
-
-    private fun cancelNativeCallIdTimeout() {
-        nativeCallIdTimeoutRunnable?.let { runnable ->
-            mainHandler.removeCallbacks(runnable)
-            Log.i(TAG, "Cancelled native callId timeout")
-        }
-        nativeCallIdTimeoutRunnable = null
+        Log.i(TAG, "Accept enabled with PJSIP callId=$currentCallId")
     }
 
     companion object {
         private const val TAG = "CallActivity"
-        private const val NATIVE_CALL_ID_TIMEOUT_MS = 5000L  // 5 seconds
         @Volatile
         var isVisible: Boolean = false
         @Volatile

@@ -27,6 +27,140 @@ static pj_str_t pj_cstr(const char *str) {
     return pjstr;
 }
 
+// MARK: - Callbacks
+
+static PJSIPRegStateCallback g_reg_state_cb = NULL;
+static PJSIPIncomingCallCallback g_incoming_call_cb = NULL;
+static PJSIPCallStateCallback g_call_state_cb = NULL;
+
+void PJSIPSetCallbacks(PJSIPRegStateCallback reg_cb,
+                       PJSIPIncomingCallCallback incoming_cb,
+                       PJSIPCallStateCallback call_state_cb) {
+    g_reg_state_cb = reg_cb;
+    g_incoming_call_cb = incoming_cb;
+    g_call_state_cb = call_state_cb;
+}
+
+static void wrapper_on_incoming_call(pjsua_acc_id acc_id, pjsua_call_id call_id, pjsip_rx_data *rdata) {
+    PJ_UNUSED_ARG(acc_id);
+
+    // Un seul appel géré à la fois : les suivants reçoivent 486 Busy Here.
+    if (pjsua_call_get_count() > 1) {
+        printf("[PJSIPWrapper] Incoming call %d rejected (busy)\n", call_id);
+        pjsua_call_hangup(call_id, 486, NULL, NULL);
+        return;
+    }
+
+    pjsua_call_info ci;
+    char remote_info[256] = "";
+    char sip_call_id[256] = "";
+    if (pjsua_call_get_info(call_id, &ci) == PJ_SUCCESS) {
+        if (ci.remote_info.slen > 0) {
+            int len = (int)ci.remote_info.slen < (int)sizeof(remote_info) - 1
+                ? (int)ci.remote_info.slen : (int)sizeof(remote_info) - 1;
+            memcpy(remote_info, ci.remote_info.ptr, len);
+            remote_info[len] = '\0';
+        }
+        if (ci.call_id.slen > 0) {
+            int len = (int)ci.call_id.slen < (int)sizeof(sip_call_id) - 1
+                ? (int)ci.call_id.slen : (int)sizeof(sip_call_id) - 1;
+            memcpy(sip_call_id, ci.call_id.ptr, len);
+            sip_call_id[len] = '\0';
+        }
+    }
+
+    // En-tête ajouté par le serveur pour relier l'INVITE au push VoIP.
+    char push_call_id[256] = "";
+    if (rdata && rdata->msg_info.msg) {
+        pj_str_t hname = pj_str((char *)"X-Push-Call-Id");
+        pjsip_generic_string_hdr *hdr = (pjsip_generic_string_hdr *)pjsip_msg_find_hdr_by_name(
+            rdata->msg_info.msg, &hname, NULL);
+        if (hdr && hdr->hvalue.slen > 0) {
+            int len = (int)hdr->hvalue.slen < (int)sizeof(push_call_id) - 1
+                ? (int)hdr->hvalue.slen : (int)sizeof(push_call_id) - 1;
+            memcpy(push_call_id, hdr->hvalue.ptr, len);
+            push_call_id[len] = '\0';
+        }
+    }
+    printf("[PJSIPWrapper] Incoming call %d from %s (Call-ID %s, X-Push-Call-Id %s)\n",
+           call_id, remote_info, sip_call_id, push_call_id[0] ? push_call_id : "(absent)");
+
+    pj_status_t st = pjsua_call_answer(call_id, 180, NULL, NULL);
+    printf("[PJSIPWrapper] Sent 180 Ringing, status=%d\n", st);
+
+    if (g_incoming_call_cb) g_incoming_call_cb((int)call_id, remote_info, sip_call_id, push_call_id);
+}
+
+static void wrapper_on_call_media_state(pjsua_call_id call_id) {
+    pjsua_call_info ci;
+    if (pjsua_call_get_info(call_id, &ci) != PJ_SUCCESS) return;
+    for (unsigned i = 0; i < ci.media_cnt; ++i) {
+        if (ci.media[i].type == PJMEDIA_TYPE_AUDIO &&
+            ci.media[i].status == PJSUA_CALL_MEDIA_ACTIVE) {
+            // Branche l'audio de l'appel sur le micro / haut-parleur.
+            pjsua_conf_port_id slot = ci.media[i].stream.aud.conf_slot;
+            pjsua_conf_connect(slot, 0);
+            pjsua_conf_connect(0, slot);
+            printf("[PJSIPWrapper] Audio connected for call %d (slot=%d)\n", call_id, slot);
+        }
+    }
+}
+
+static void wrapper_on_reg_state(pjsua_acc_id acc_id) {
+    pjsua_acc_info info;
+    if (pjsua_acc_get_info(acc_id, &info) != PJ_SUCCESS) return;
+    // Après un unregister réussi, le code est aussi 200 mais la session
+    // d'enregistrement est détruite (expires == NOT_SPECIFIED).
+    int is_2xx = info.status >= 200 && info.status < 300;
+    int registered = is_2xx && info.expires != PJSIP_EXPIRES_NOT_SPECIFIED && info.expires > 0;
+    printf("[PJSIPWrapper] on_reg_state acc=%d status=%d expires=%u registered=%d\n",
+           acc_id, info.status, info.expires, registered);
+    if (g_reg_state_cb) g_reg_state_cb((int)info.status, registered);
+}
+
+static void wrapper_on_call_state(pjsua_call_id call_id, pjsip_event *e) {
+    PJ_UNUSED_ARG(e);
+    pjsua_call_info ci;
+    if (pjsua_call_get_info(call_id, &ci) != PJ_SUCCESS) return;
+
+    int state = 0;
+    if (ci.state == PJSIP_INV_STATE_CALLING || ci.state == PJSIP_INV_STATE_EARLY) {
+        state = PJSIP_WRAPPER_CALL_RINGING;
+    } else if (ci.state == PJSIP_INV_STATE_CONFIRMED) {
+        state = PJSIP_WRAPPER_CALL_CONNECTED;
+    } else if (ci.state == PJSIP_INV_STATE_DISCONNECTED) {
+        state = PJSIP_WRAPPER_CALL_DISCONNECTED;
+    }
+    if (state == 0) return;
+
+    char status_text[128] = "";
+    if (ci.last_status_text.slen > 0) {
+        int len = (int)ci.last_status_text.slen < (int)sizeof(status_text) - 1
+            ? (int)ci.last_status_text.slen : (int)sizeof(status_text) - 1;
+        memcpy(status_text, ci.last_status_text.ptr, len);
+        status_text[len] = '\0';
+    }
+    printf("[PJSIPWrapper] call %d state=%d last_status=%d %s\n",
+           call_id, state, ci.last_status, status_text);
+    if (g_call_state_cb) g_call_state_cb((int)call_id, state, (int)ci.last_status, status_text);
+}
+
+int PJSIPSetNoSoundDevice(void) {
+    if (pjsua_get_state() != PJSUA_STATE_RUNNING) return -1;
+    return pjsua_set_no_snd_dev() != NULL ? PJ_SUCCESS : -1;
+}
+
+int PJSIPSetMicMuted(int muted) {
+    if (pjsua_get_state() != PJSUA_STATE_RUNNING) return -1;
+    // Port 0 = périphérique audio ; niveau 0 en réception = micro coupé.
+    return pjsua_conf_adjust_rx_level(0, muted ? 0.0f : 1.0f);
+}
+
+int PJSIPGetActiveCallCount(void) {
+    if (pjsua_get_state() != PJSUA_STATE_RUNNING) return 0;
+    return (int)pjsua_call_get_count();
+}
+
 // MARK: - Initialization
 
 int PJSIPInit() {
@@ -57,7 +191,11 @@ int PJSIPInit() {
     pjsua_config_default(&ua_cfg);
     ua_cfg.max_calls = 4;
     ua_cfg.thread_cnt = 1;
-    
+    ua_cfg.cb.on_reg_state = &wrapper_on_reg_state;
+    ua_cfg.cb.on_call_state = &wrapper_on_call_state;
+    ua_cfg.cb.on_incoming_call = &wrapper_on_incoming_call;
+    ua_cfg.cb.on_call_media_state = &wrapper_on_call_media_state;
+
     // Initialize pjsua
     status = pjsua_init(&ua_cfg, &log_cfg, &media_cfg);
     if (status != PJ_SUCCESS) {
@@ -94,17 +232,42 @@ int PJSIPInit() {
 
 // MARK: - Account Registration
 
+// Compte SIP courant (un seul compte géré par l'app). Permet de réutiliser le compte
+// au retour au premier plan au lieu d'en ajouter un nouveau à chaque fois
+// (pjsua est limité à PJSUA_MAX_ACC = 8 comptes).
+static pjsua_acc_id g_acc_id = PJSUA_INVALID_ID;
+static char g_acc_uri[256] = "";
+static char g_acc_password[128] = "";
+static char g_acc_proxy[256] = "";
+
 int PJSIPRegisterAccount(const char *username, const char *password, const char *domain, const char *proxy) {
     pj_status_t status;
     pjsua_acc_config acc_cfg;
     pjsua_acc_id acc_id;
-    
-    // Initialize account config
-    pjsua_acc_config_default(&acc_cfg);
-    
+
     // Create account ID string
     char account_id[256];
     snprintf(account_id, sizeof(account_id), "sip:%s@%s", username, domain);
+    const char *proxy_str = proxy ? proxy : "";
+
+    if (g_acc_id != PJSUA_INVALID_ID && pjsua_acc_is_valid(g_acc_id)) {
+        if (strcmp(g_acc_uri, account_id) == 0 &&
+            strcmp(g_acc_password, password) == 0 &&
+            strcmp(g_acc_proxy, proxy_str) == 0) {
+            // Même compte : on relance simplement le REGISTER.
+            printf("[PJSIPRegisterAccount] Reusing account %d, sending REGISTER\n", g_acc_id);
+            return pjsua_acc_set_registration(g_acc_id, PJ_TRUE);
+        }
+        // Compte différent : on supprime l'ancien (envoie aussi un unregister).
+        status = pjsua_acc_del(g_acc_id);
+        if (status != PJ_SUCCESS) {
+            printf("[PJSIPRegisterAccount] Warning: pjsua_acc_del(%d) failed: %d\n", g_acc_id, status);
+        }
+        g_acc_id = PJSUA_INVALID_ID;
+    }
+
+    // Initialize account config
+    pjsua_acc_config_default(&acc_cfg);
     acc_cfg.id = pj_cstr(account_id);
     
     // Create registrar URI string
@@ -131,14 +294,20 @@ int PJSIPRegisterAccount(const char *username, const char *password, const char 
     
     // Add the account
     status = pjsua_acc_add(&acc_cfg, PJ_TRUE, &acc_id);
-    
+    if (status == PJ_SUCCESS) {
+        g_acc_id = acc_id;
+        snprintf(g_acc_uri, sizeof(g_acc_uri), "%s", account_id);
+        snprintf(g_acc_password, sizeof(g_acc_password), "%s", password);
+        snprintf(g_acc_proxy, sizeof(g_acc_proxy), "%s", proxy_str);
+    }
+
     return status;
 }
 
 // MARK: - Unregistration
 
 int PJSIPUnregister() {
-    pjsua_acc_id acc_id = pjsua_acc_get_default();
+    pjsua_acc_id acc_id = (g_acc_id != PJSUA_INVALID_ID) ? g_acc_id : pjsua_acc_get_default();
     if (acc_id == PJSUA_INVALID_ID) {
         return -1;
     }
@@ -150,9 +319,17 @@ int PJSIPUnregister() {
 int PJSIPMakeCall(const char *number) {
     pjsua_acc_id acc_id = pjsua_acc_get_default();
     pjsua_call_id call_id;
-    
+
     char sip_uri[256];
-    snprintf(sip_uri, sizeof(sip_uri), "sip:%s", number);
+    const char *domain = strchr(g_acc_uri, '@');
+    if (strncmp(number, "sip:", 4) == 0) {
+        snprintf(sip_uri, sizeof(sip_uri), "%s", number);
+    } else if (strchr(number, '@') == NULL && domain != NULL) {
+        // Numéro seul : on ajoute le domaine du compte (sip:101@domaine).
+        snprintf(sip_uri, sizeof(sip_uri), "sip:%s%s", number, domain);
+    } else {
+        snprintf(sip_uri, sizeof(sip_uri), "sip:%s", number);
+    }
     pj_str_t uri = pj_cstr(sip_uri);
     
     pj_status_t status = pjsua_call_make_call(acc_id, &uri, NULL, NULL, NULL, &call_id);
@@ -169,6 +346,10 @@ int PJSIPAcceptCall(int call_id) {
 
 int PJSIPHangupCall(int call_id) {
     return pjsua_call_hangup((pjsua_call_id)call_id, 0, NULL, NULL);
+}
+
+int PJSIPHangupCallWithCode(int call_id, int code) {
+    return pjsua_call_hangup((pjsua_call_id)call_id, (unsigned)code, NULL, NULL);
 }
 
 int PJSIPSendDTMF(int call_id, const char *digits) {

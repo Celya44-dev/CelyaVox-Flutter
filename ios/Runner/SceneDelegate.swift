@@ -197,12 +197,15 @@ class VoipEventStreamHandler: NSObject, FlutterStreamHandler {
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     print("[VoipEventStreamHandler] onListen called")
     self.eventSink = events
+    // Les évènements natifs (enregistrement, appels, jeton VoIP) passent par VoipEventBridge.
+    VoipEventBridge.shared.setSink(events)
     return nil
   }
-  
+
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
     print("[VoipEventStreamHandler] onCancel called")
     self.eventSink = nil
+    VoipEventBridge.shared.setSink(nil)
     return nil
   }
   

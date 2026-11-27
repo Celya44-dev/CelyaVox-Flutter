@@ -11,6 +11,7 @@ import '../voip/voip_events.dart';
 import '../voip/voip_engine.dart';
 import '../voip/blf_state_manager.dart';
 import '../platform/microphone_permission.dart';
+import 'call_screens.dart';
 import 'in_call_page.dart';
 import 'settings_page.dart';
 import 'incoming_call_page.dart';
@@ -243,6 +244,11 @@ class _DialpadPageState extends State<DialpadPage> {
       } else if (event is CallConnectedEvent) {
         if (!mounted || _isOpeningInCall) return;
         if (event.callId.isEmpty) return;
+        // Écran déjà ouvert pour cet appel (appel sortant, ou décroché depuis IncomingCallPage).
+        if (!CallScreens.claim(event.callId)) {
+          AppLogger.instance.log('>>> Dialpad: InCallPage already open for callId=${event.callId}');
+          return;
+        }
         _isOpeningInCall = true;
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -250,6 +256,7 @@ class _DialpadPageState extends State<DialpadPage> {
               engine: widget.engine,
               callId: event.callId,
               callerId: event.callerId,
+              callerNumber: event.callerNumber,
             ),
           ),
         ).then((_) {
@@ -264,6 +271,7 @@ class _DialpadPageState extends State<DialpadPage> {
               engine: widget.engine,
               callId: event.callId,
               callerId: event.callerId,
+              callerNumber: event.callerNumber,
             ),
           ),
         );
@@ -407,14 +415,24 @@ class _DialpadPageState extends State<DialpadPage> {
         setState(() => _isCalling = false);
         return;
       }
-      await widget.engine.makeCall(callee);
+      // makeCall renvoie le numéro d'appel PJSIP réel ("0".."3", attribué en tourniquet) :
+      // c'est lui qui sert ensuite à raccrocher / envoyer des DTMF.
+      final callId = await widget.engine.makeCall(callee);
       if (!mounted) return;
+      if (callId.isEmpty || callId == '-1') {
+        _showMessage("Échec de l'appel.");
+        return;
+      }
+      CallScreens.claim(callId);
+      final dialedNumber = callee.split('@').first;
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => InCallPage(
             engine: widget.engine,
-            callId: '0',  // Placeholder, will be updated by OutgoingCallEvent
-            callerId: callee,  // Display the dialed number
+            callId: callId,
+            callerId: dialedNumber,  // Numéro composé
+            callerNumber: dialedNumber,
+            isOutgoing: true,
           ),
         ),
       );

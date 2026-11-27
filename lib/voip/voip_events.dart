@@ -19,6 +19,10 @@ sealed class VoipEvent {
         return IncomingCallEvent(
           callId: callId,
           callerId: callerId,
+          callerName: map['callerName'] as String? ?? '',
+          callerNumber: map['callerNumber'] as String? ?? '',
+          sipCallId: map['sipCallId'] as String? ?? '',
+          pushCallId: map['pushCallId'] as String? ?? '',
         );
       case 'registration':
         return RegistrationEvent(
@@ -28,6 +32,10 @@ sealed class VoipEvent {
         return CallConnectedEvent(
           callId: map['callId'] as String? ?? '',
           callerId: map['callerId'] as String? ?? '',
+          callerName: map['callerName'] as String? ?? '',
+          callerNumber: map['callerNumber'] as String? ?? '',
+          sipCallId: map['sipCallId'] as String? ?? '',
+          pushCallId: map['pushCallId'] as String? ?? '',
         );
       case 'outgoing_call':
         return OutgoingCallEvent(
@@ -68,18 +76,48 @@ sealed class VoipEvent {
   }
 }
 
+/// Identifiants utilisés dans les évènements d'appel :
+/// - [callId] : numéro d'appel PJSIP ("0".."3", réattribué en tourniquet).
+///   C'est lui qu'on passe à acceptCall / hangupCall / sendDtmf.
+/// - [sipCallId] : en-tête SIP Call-ID de l'INVITE (informatif).
+/// - [pushCallId] : en-tête X-Push-Call-Id de l'INVITE, égal au "callId" du push
+///   (vide si le serveur ne l'a pas ajouté).
+/// - [callerId] : appelant déjà mis en forme pour l'affichage, ex. "Jean (101)".
+/// - [callerName] / [callerNumber] : nom et numéro séparés (recherche de contact).
 class IncomingCallEvent extends VoipEvent {
   final String callId;
   final String callerId;
+  final String callerName;
+  final String callerNumber;
+  final String sipCallId;
+  final String pushCallId;
 
-  const IncomingCallEvent({required this.callId, required this.callerId});
+  const IncomingCallEvent({
+    required this.callId,
+    required this.callerId,
+    this.callerName = '',
+    this.callerNumber = '',
+    this.sipCallId = '',
+    this.pushCallId = '',
+  });
 }
 
 class CallConnectedEvent extends VoipEvent {
   final String callId;
   final String callerId;
+  final String callerName;
+  final String callerNumber;
+  final String sipCallId;
+  final String pushCallId;
 
-  const CallConnectedEvent({required this.callId, required this.callerId});
+  const CallConnectedEvent({
+    required this.callId,
+    required this.callerId,
+    this.callerName = '',
+    this.callerNumber = '',
+    this.sipCallId = '',
+    this.pushCallId = '',
+  });
 }
 
 class OutgoingCallEvent extends VoipEvent {

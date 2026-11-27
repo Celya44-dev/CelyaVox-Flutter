@@ -38,7 +38,13 @@ static char g_global_call_dest_uri[256] = "";         // Current call destinatio
 static std::map<std::string, pjsua_buddy_id> g_buddy_subscriptions;  // Tracker des subscriptions de présence
 static std::map<pjsua_buddy_id, std::string> g_buddy_reverse_map;  // Reverse map: buddy_id → contact (pour lookup rapide)
 static std::map<pjsua_buddy_id, std::string> g_buddy_last_dialog_state;  // Track last dialog state for each buddy
-static jobject g_engine_instance = nullptr;  // Global reference to the Engine instance for event emission
+static jobject g_engine_instance = nullptr;
+
+// En-tête ajouté par le serveur dans l'INVITE pour relier l'appel au push
+// (même valeur que le champ "callId" du push). Indexé par numéro d'appel PJSIP.
+static const char *PUSH_CALL_ID_HEADER = "X-Push-Call-Id";
+static std::mutex g_push_mutex;
+static std::map<int, std::string> g_push_call_ids;  // Global reference to the Engine instance for event emission
 
 static void ensure_pj_thread_registered(const char *name) {
     if (pj_thread_is_registered()) return;
@@ -209,9 +215,29 @@ static void emit_event(const char *type, const char *message) {
 
 static void on_incoming_call(pjsua_acc_id acc_id, pjsua_call_id call_id, pjsip_rx_data *rdata) {
     (void)acc_id;
-    (void)rdata;
     
     LOGI("on_incoming_call: call_id=%d", call_id);
+
+    // Lecture de X-Push-Call-Id AVANT d'émettre l'évènement (Kotlin le lit de façon synchrone).
+    {
+        std::string push_call_id;
+        if (rdata && rdata->msg_info.msg) {
+            pj_str_t hname = pj_str(const_cast<char *>(PUSH_CALL_ID_HEADER));
+            auto *hdr = (pjsip_generic_string_hdr *)pjsip_msg_find_hdr_by_name(
+                rdata->msg_info.msg, &hname, nullptr);
+            if (hdr && hdr->hvalue.slen > 0) {
+                push_call_id.assign(hdr->hvalue.ptr, hdr->hvalue.slen);
+            }
+        }
+        std::lock_guard<std::mutex> lock(g_push_mutex);
+        if (push_call_id.empty()) {
+            g_push_call_ids.erase(call_id);
+        } else {
+            g_push_call_ids[call_id] = push_call_id;
+        }
+        LOGI("on_incoming_call: %s=%s", PUSH_CALL_ID_HEADER,
+             push_call_id.empty() ? "(absent)" : push_call_id.c_str());
+    }
     
     pjsua_call_info ci;
     if (pjsua_call_get_info(call_id, &ci) == PJ_SUCCESS) {
@@ -280,6 +306,9 @@ static void on_call_state(pjsua_call_id call_id, pjsip_event *e) {
         reason += std::string(ci.last_status_text.ptr ? ci.last_status_text.ptr : "");
         std::string payload = std::to_string(call_id) + "|" + reason;
         emit_event("call_ended", payload.c_str());
+        // Le numéro d'appel sera réattribué : on oublie l'identifiant de push associé.
+        std::lock_guard<std::mutex> lock(g_push_mutex);
+        g_push_call_ids.erase(call_id);
     } else {
         LOGI("Call state change - call_id=%d, state=%d(%s) (not CONFIRMED/EARLY/DISCONNECTED)", call_id, ci.state, state_str);
     }
@@ -319,11 +348,23 @@ static void on_reg_state(pjsua_acc_id acc_id) {
     if (info.status_text.ptr && info.status_text.slen > 0) {
         status_text.assign(info.status_text.ptr, info.status_text.slen);
     }
-    std::string message = std::to_string(info.status);
-    if (!status_text.empty()) {
-        message += " ";
-        message += status_text;
+    // Après un unregister réussi, le serveur répond aussi "200 OK", mais PJSIP a
+    // détruit la session d'enregistrement (expires == NOT_SPECIFIED). Il ne faut
+    // pas le remonter comme "200" sinon l'app se croit enregistrée.
+    const bool is_2xx = info.status >= 200 && info.status < 300;
+    const bool has_active_reg = info.expires != PJSIP_EXPIRES_NOT_SPECIFIED && info.expires > 0;
+    std::string message;
+    if (is_2xx && !has_active_reg) {
+        message = "0 Unregistered";
+    } else {
+        message = std::to_string(info.status);
+        if (!status_text.empty()) {
+            message += " ";
+            message += status_text;
+        }
     }
+    LOGI("on_reg_state: acc=%d status=%d expires=%u -> %s",
+         acc_id, info.status, info.expires, message.c_str());
     emit_event("registration", message.c_str());
 }
 
@@ -799,6 +840,20 @@ Java_fr_celya_celyavox_PjsipEngine_nativeRegister(JNIEnv *env, jobject, jstring 
 
     std::lock_guard<std::mutex> lock(g_mutex);
 
+    // Même compte déjà présent (cas du retour au premier plan après un unregister) :
+    // on relance simplement l'enregistrement au lieu de supprimer/recréer le compte.
+    // pjsua_acc_del échoue (PJ_EBUSY) pendant un appel, ce qui créait des comptes en double.
+    if (g_acc_id != PJSUA_INVALID_ID && pjsua_acc_is_valid(g_acc_id) &&
+        g_account_username == user && g_account_password == pass && g_account_domain == domain) {
+        pj_status_t st = pjsua_acc_set_registration(g_acc_id, PJ_TRUE);
+        LOGI(">>> nativeRegister: reusing account id=%d, re-REGISTER status=%d", g_acc_id, st);
+        env->ReleaseStringUTFChars(juser, user);
+        env->ReleaseStringUTFChars(jpass, pass);
+        env->ReleaseStringUTFChars(jdomain, domain);
+        env->ReleaseStringUTFChars(jproxy, proxy);
+        return st == PJ_SUCCESS ? JNI_TRUE : JNI_FALSE;
+    }
+
     // CRITICAL: Copy credentials to static buffers BEFORE creating pj_str_t
     // This ensures they remain valid throughout the account lifetime
     // (JNI strings will be released after this function)
@@ -808,12 +863,15 @@ Java_fr_celya_celyavox_PjsipEngine_nativeRegister(JNIEnv *env, jobject, jstring 
     strncpy(g_global_cred_password, pass, sizeof(g_global_cred_password) - 1);
     
     LOGI(">>> nativeRegister: CRITICAL FIX - Copying JNI credentials to static buffers");
-    LOGI(">>> nativeRegister: JNI user=%s, pass=%s (will be released after function)", user, pass);
-    LOGI(">>> nativeRegister: Static buffer username=%s, password=%s (PERSISTENT)", g_global_cred_username, g_global_cred_password);
+    LOGI(">>> nativeRegister: JNI user=%s, pass=**** (len=%zu) (will be released after function)", user, strlen(pass));
+    LOGI(">>> nativeRegister: Static buffer username=%s, password=**** (len=%zu) (PERSISTENT)", g_global_cred_username, strlen(g_global_cred_password));
     LOGI(">>> nativeRegister: Buffer addresses: username_buf=%p, password_buf=%p", g_global_cred_username, g_global_cred_password);
 
     if (g_acc_id != PJSUA_INVALID_ID) {
-        pjsua_acc_del(g_acc_id);
+        pj_status_t del_st = pjsua_acc_del(g_acc_id);
+        if (del_st != PJ_SUCCESS) {
+            LOGE(">>> nativeRegister: pjsua_acc_del(%d) failed status=%d (call in progress?)", g_acc_id, del_st);
+        }
         g_acc_id = PJSUA_INVALID_ID;
     }
 
@@ -932,7 +990,15 @@ Java_fr_celya_celyavox_PjsipEngine_nativeUnregister(JNIEnv *, jobject) {
     }
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jint JNICALL
+Java_fr_celya_celyavox_PjsipEngine_nativeGetActiveCallCount(JNIEnv *, jobject) {
+    if (!g_initialized) return 0;
+    ensure_pj_thread_registered("jni");
+    return static_cast<jint>(pjsua_call_get_count());
+}
+
+// Retourne le numéro d'appel PJSIP (>= 0) ou -1 en cas d'échec.
+extern "C" JNIEXPORT jint JNICALL
 Java_fr_celya_celyavox_PjsipEngine_nativeMakeCall(JNIEnv *env, jobject, jstring jnumber) {
     ensure_pj_thread_registered("jni");
     
@@ -940,7 +1006,7 @@ Java_fr_celya_celyavox_PjsipEngine_nativeMakeCall(JNIEnv *env, jobject, jstring 
     
     if (!ensure_endpoint() || g_acc_id == PJSUA_INVALID_ID) {
         LOGE("nativeMakeCall: Endpoint not ready or not registered");
-        return JNI_FALSE;
+        return -1;
     }
     
     const char *number = env->GetStringUTFChars(jnumber, nullptr);
@@ -1034,11 +1100,11 @@ Java_fr_celya_celyavox_PjsipEngine_nativeMakeCall(JNIEnv *env, jobject, jstring 
         pj_strerror(status, errbuf, sizeof(errbuf));
         LOGE("nativeMakeCall: Failed with status %d (%s)", status, errbuf);
         emit_event("call_error", errbuf);
-        return JNI_FALSE;
+        return -1;
     }
     LOGI("nativeMakeCall: Successfully initiated call %s (id=%d, URI stored for auth retry)", g_global_call_dest_uri, call_id);
     emit_event("outgoing_call", std::to_string(call_id).c_str());
-    return JNI_TRUE;
+    return static_cast<jint>(call_id);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -1174,6 +1240,38 @@ Java_fr_celya_celyavox_PjsipEngine_nativeGetCallerInfo(JNIEnv *env, jobject, jst
     return nullptr;
 }
 
+// Valeur de l'en-tête X-Push-Call-Id de l'INVITE (vide si le serveur ne l'a pas ajouté).
+extern "C" JNIEXPORT jstring JNICALL
+Java_fr_celya_celyavox_PjsipEngine_nativeGetPushCallId(JNIEnv *env, jobject, jstring jcallId) {
+    const char *cid = env->GetStringUTFChars(jcallId, nullptr);
+    int call_id = atoi(cid);
+    env->ReleaseStringUTFChars(jcallId, cid);
+
+    std::lock_guard<std::mutex> lock(g_push_mutex);
+    auto it = g_push_call_ids.find(call_id);
+    if (it == g_push_call_ids.end()) return nullptr;
+    return env->NewStringUTF(it->second.c_str());
+}
+
+// En-tête SIP Call-ID de l'appel (à ne pas confondre avec call_id = numéro d'appel PJSIP).
+extern "C" JNIEXPORT jstring JNICALL
+Java_fr_celya_celyavox_PjsipEngine_nativeGetSipCallId(JNIEnv *env, jobject, jstring jcallId) {
+    ensure_pj_thread_registered("jni");
+    if (!ensure_endpoint()) return nullptr;
+
+    const char *cid = env->GetStringUTFChars(jcallId, nullptr);
+    int call_id = atoi(cid);
+    env->ReleaseStringUTFChars(jcallId, cid);
+
+    pjsua_call_info ci;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (pjsua_call_get_info(call_id, &ci) != PJ_SUCCESS || ci.call_id.slen <= 0) {
+        return nullptr;
+    }
+    std::string sip_call_id(ci.call_id.ptr, ci.call_id.slen);
+    return env->NewStringUTF(sip_call_id.c_str());
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_fr_celya_celyavox_PjsipEngine_nativeSubscribePresence(JNIEnv *env, jobject, jstring jcontact, jstring jprefix) {
     ensure_pj_thread_registered("jni");
@@ -1248,7 +1346,7 @@ Java_fr_celya_celyavox_PjsipEngine_nativeSubscribePresence(JNIEnv *env, jobject,
     LOGI(">>> nativeSubscribePresence: CREDENTIAL VERIFICATION BEFORE BUDDY SETUP:");
     LOGI("    - g_acc_id=%d (should be >= 0)", g_acc_id);
     LOGI("    - g_global_cred_username=%s (should not be empty)", g_global_cred_username);
-    LOGI("    - g_global_cred_password=%s (should not be empty)", g_global_cred_password);
+    LOGI("    - g_global_cred_password=**** (len=%zu, should not be 0)", strlen(g_global_cred_password));
     
     if (g_acc_id < 0) {
         LOGE(">>> nativeSubscribePresence: CRITICAL ERROR - g_acc_id is INVALID (%d)! Cannot assign to buddy", g_acc_id);

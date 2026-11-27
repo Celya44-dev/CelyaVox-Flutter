@@ -7,14 +7,28 @@ import '../log/app_logger.dart';
 import '../voip/voip_engine.dart';
 import '../voip/voip_events.dart';
 import '../platform/microphone_permission.dart';
+import 'call_screens.dart';
 import 'in_call_page.dart';
 
 class IncomingCallPage extends StatefulWidget {
-  const IncomingCallPage({super.key, required this.engine, required this.callId, required this.callerId});
+  const IncomingCallPage({
+    super.key,
+    required this.engine,
+    required this.callId,
+    required this.callerId,
+    this.callerNumber = '',
+  });
 
   final VoipEngine engine;
+
+  /// Numéro d'appel PJSIP ("0".."3").
   final String callId;
+
+  /// Appelant déjà mis en forme pour l'affichage (ex. "Jean (101)").
   final String callerId;
+
+  /// Numéro seul, pour retrouver le contact enregistré.
+  final String callerNumber;
 
   @override
   State<IncomingCallPage> createState() => _IncomingCallPageState();
@@ -22,6 +36,8 @@ class IncomingCallPage extends StatefulWidget {
 
 class _IncomingCallPageState extends State<IncomingCallPage> {
   bool _isProcessing = false;
+  /// true quand CETTE page a réservé l'écran d'appel (décroché ici).
+  bool _claimedCallScreen = false;
   String? _savedContactName;
   StreamSubscription<VoipEvent>? _eventsSub;
 
@@ -57,7 +73,10 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
   }
 
   Future<void> _loadSavedContact() async {
-    final number = _displayNumber(widget.callerId);
+    // callerId est mis en forme ("Jean (101)") : on cherche avec le numéro seul.
+    final number = widget.callerNumber.isNotEmpty
+        ? widget.callerNumber
+        : _displayNumber(widget.callerId);
     if (number.isEmpty) return;
     try {
       final saved = await SavedContactsStore.load();
@@ -79,17 +98,34 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
       if (event is CallEndedEvent && event.callId == widget.callId) {
         AppLogger.instance.log('>>> IncomingCallPage.CallEndedEvent: Stopping ringing and closing page for callId=${event.callId}');
         _stopRinging();
-        if (mounted) {
-          // Use pop() instead of maybePop() to reliably close the page
-          // even if it's the only page in the navigation stack
-          try {
-            Navigator.of(context).pop();
-          } catch (e) {
-            AppLogger.instance.log('>>> IncomingCallPage: Error popping page: $e');
-          }
-        }
+        _closeThisPage();
+      } else if (event is CallConnectedEvent &&
+          event.callId == widget.callId &&
+          !_claimedCallScreen) {
+        // Décroché ailleurs (CallActivity, notification Android, CallKit) :
+        // l'écran d'appel est ouvert par le Dialpad, cette page n'a plus lieu d'être.
+        AppLogger.instance.log('>>> IncomingCallPage: call ${event.callId} answered elsewhere, closing');
+        _stopRinging();
+        _closeThisPage();
       }
     });
+  }
+
+  /// Retire CETTE page de la pile, même si une autre page a été ouverte par-dessus
+  /// (Navigator.pop() fermerait la page du dessus, par ex. l'écran d'appel).
+  void _closeThisPage() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    try {
+      if (route.isCurrent) {
+        Navigator.of(context).pop();
+      } else {
+        Navigator.of(context).removeRoute(route);
+      }
+    } catch (e) {
+      AppLogger.instance.log('>>> IncomingCallPage: Error closing page: $e');
+    }
   }
 
   Future<bool> _ensureMicPermission() async {
@@ -114,18 +150,31 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
       final ok = await _ensureMicPermission();
       if (!ok) return;
       _stopRinging();
+      // Réserve l'écran d'appel AVANT de décrocher : le Dialpad, qui reçoit aussi
+      // call_connected, n'ouvrira pas un second écran pour cet appel.
+      _claimedCallScreen = CallScreens.claim(widget.callId);
       await widget.engine.acceptCall(widget.callId);
       if (!mounted) return;
+      if (!_claimedCallScreen) {
+        // Écran déjà ouvert ailleurs : on ferme simplement cette page.
+        _closeThisPage();
+        return;
+      }
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => InCallPage(
             engine: widget.engine,
             callId: widget.callId,
             callerId: widget.callerId,
+            callerNumber: widget.callerNumber,
           ),
         ),
       );
     } catch (e) {
+      if (_claimedCallScreen) {
+        CallScreens.release(widget.callId);
+        _claimedCallScreen = false;
+      }
       _showMessage('Erreur: $e');
     } finally {
       if (mounted) {
@@ -139,8 +188,7 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
     try {
       _stopRinging();
       await widget.engine.hangupCall(widget.callId);
-      if (!mounted) return;
-      Navigator.of(context).pop();
+      _closeThisPage();
     } catch (e) {
       _showMessage('Erreur: $e');
     } finally {
@@ -158,9 +206,8 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
 
   @override
   Widget build(BuildContext context) {
-    final displayNumber = _displayNumber(widget.callerId);
-    // Fallback to "Appel entrant" if no caller info available
-    final displayText = displayNumber.isNotEmpty ? displayNumber : 'Appel entrant';
+    // callerId est déjà mis en forme côté natif ("Jean (101)").
+    final displayText = widget.callerId.trim().isNotEmpty ? widget.callerId.trim() : 'Appel entrant';
 
     return Scaffold(
       appBar: AppBar(title: const Text('Appel entrant')),
