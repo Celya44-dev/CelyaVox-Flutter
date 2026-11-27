@@ -45,6 +45,17 @@ class VoipFirebaseService : FirebaseMessagingService() {
             val pushCallId = data["callId"] ?: ""
             val callerId = data["callerId"] ?: ""
             Log.i(TAG, "FCM push received: type=$type pushCallId=$pushCallId callerId=$callerId")
+            // Diagnostic de latence : sentTime = heure d'envoi côté serveurs FCM.
+            // originalPriority=HIGH mais priority=NORMAL → FCM a déclassé le push
+            // (ex. pushs "high" qui n'aboutissent pas à une notification visible).
+            val latencyMs = System.currentTimeMillis() - remoteMessage.sentTime
+            Log.i(
+                TAG,
+                "FCM push latency=${latencyMs}ms " +
+                    "priority=${priorityName(remoteMessage.priority)} " +
+                    "originalPriority=${priorityName(remoteMessage.originalPriority)} " +
+                    "messageId=${remoteMessage.messageId} ttl=${remoteMessage.ttl}s"
+            )
 
             // Mark that app was woken up by FCM push
             VoipFirebaseService.setFcmWakeup(true)
@@ -63,6 +74,12 @@ class VoipFirebaseService : FirebaseMessagingService() {
                 Log.w(TAG, "Error releasing FCM wake lock", e)
             }
         }
+    }
+
+    private fun priorityName(priority: Int): String = when (priority) {
+        RemoteMessage.PRIORITY_HIGH -> "HIGH"
+        RemoteMessage.PRIORITY_NORMAL -> "NORMAL"
+        else -> "UNKNOWN($priority)"
     }
 
     private fun isAppInForeground(): Boolean {
