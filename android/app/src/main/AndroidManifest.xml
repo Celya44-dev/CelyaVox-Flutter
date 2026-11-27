@@ -42,10 +42,15 @@
             android:name=".CallActivity"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="fr.celya.celyavox.call"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:excludeFromRecents="true"
             android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" />
+        <!-- taskAffinity dédiée : l'écran d'appel vit dans sa propre tâche. Sinon (singleTask
+             avec l'affinité du package) il s'empile au-dessus de MainActivity, et son finish()
+             (rejet / appel manqué) ramène MainActivity au premier plan. -->
+
 
         <activity
             android:name=".RoleRequestActivity"

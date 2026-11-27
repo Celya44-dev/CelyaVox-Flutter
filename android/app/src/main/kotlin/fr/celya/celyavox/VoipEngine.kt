@@ -189,7 +189,9 @@ class VoipEngine(
         // Set audio mode to communication and unmute microphone
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.isMicrophoneMute = false
-        
+        // Casque Bluetooth connecté → l'appel passe dedans ; sinon écouteur.
+        CallAudioRouter.routeDefault(ctx)
+
         // Request audio focus for voice call
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
@@ -223,12 +225,13 @@ class VoipEngine(
         logAudioState(audioManager, "BEFORE setSpeakerphone($enabled)")
         
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isSpeakerphoneOn = enabled
-        if (enabled && audioManager.isBluetoothScoOn) {
-            audioManager.stopBluetoothSco()
-            audioManager.isBluetoothScoOn = false
+        if (enabled) {
+            CallAudioRouter.routeToSpeaker(ctx)
+        } else {
+            // Haut-parleur coupé : retour au casque Bluetooth s'il est là, sinon écouteur.
+            CallAudioRouter.routeDefault(ctx)
         }
-        
+
         logAudioState(audioManager, "AFTER setSpeakerphone($enabled)")
         Log.i(TAG, ">>> setSpeakerphone($enabled) END\n")
     }
@@ -238,12 +241,9 @@ class VoipEngine(
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         if (enabled) {
-            audioManager.isSpeakerphoneOn = false
-            audioManager.startBluetoothSco()
-            audioManager.isBluetoothScoOn = true
+            CallAudioRouter.routeToBluetooth(ctx)
         } else {
-            audioManager.stopBluetoothSco()
-            audioManager.isBluetoothScoOn = false
+            CallAudioRouter.routeToEarpiece(ctx)
         }
     }
 
@@ -274,15 +274,9 @@ class VoipEngine(
 
     fun isBluetoothAvailable(): Boolean {
         val ctx = appContext ?: return false
-        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            return devices.any { device ->
-                device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-            }
-        }
-        return audioManager.isBluetoothScoAvailableOffCall
+        // Seuls les casques capables de porter un appel (HFP / LE Audio) comptent :
+        // une enceinte A2DP seule ne peut pas recevoir l'audio d'un appel.
+        return CallAudioRouter.isBluetoothCallDeviceAvailable(ctx)
     }
 
     private fun startAudioDeviceMonitoring() {
@@ -864,6 +858,9 @@ class VoipEngine(
             val wasAnswered = connectedCallIds.remove(callId)
             val rejectedByUser = sipEngine.consumeLocalHangup(callId)
             val unansweredIncoming = wasIncoming && !wasAnswered
+            if (connectedCallIds.isEmpty()) {
+                CallAudioRouter.release(ctx)
+            }
 
             try {
                 ctx.sendBroadcast(Intent(ACTION_CALL_ENDED).setPackage(ctx.packageName))

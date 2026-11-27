@@ -1,10 +1,22 @@
 package fr.celya.celyavox
 
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.TextUtils
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import android.os.Bundle
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -19,7 +31,6 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -37,8 +48,14 @@ class CallActivity : AppCompatActivity() {
     private var isRinging = false
     private var titleView: TextView? = null
     private var subtitleView: TextView? = null
-    private var acceptButton: Button? = null
-    private var declineButton: Button? = null
+    private var avatarInitialsView: TextView? = null
+    private var avatarIconView: ImageView? = null
+    /** Colonne bouton rond + libellé ; le libellé est piloté séparément. */
+    private var acceptButton: View? = null
+    private var acceptLabel: TextView? = null
+    private var declineButton: View? = null
+    private var declineLabel: TextView? = null
+    private val pulseAnimators = mutableListOf<ValueAnimator>()
     private var currentCallId: String = ""
     /** Appelant déjà mis en forme par VoipEngine (ex. "Jean (101)"). */
     private var currentCallerId: String = ""
@@ -67,6 +84,7 @@ class CallActivity : AppCompatActivity() {
         Log.i(TAG, "onCreate callId=$currentCallId")
         registerCallEndedReceiver()
         applyLockScreenFlags()
+        applySystemBars()
         setContentView(buildContentView())
         startRinging()
     }
@@ -88,9 +106,8 @@ class CallActivity : AppCompatActivity() {
         if (nextCallId.isNotEmpty()) currentCallId = nextCallId
         if (nextCallerId.isNotEmpty()) currentCallerId = nextCallerId
         acceptButton?.visibility = View.VISIBLE
-        declineButton?.text = "Raccrocher"
-        titleView?.text = currentCallerId.ifEmpty { "Appel entrant" }
-        subtitleView?.text = ""  // No subtitle needed - CallerID in title
+        declineLabel?.text = "Refuser"
+        applyCallerInfo()
         updateAcceptButtonState()
         startRinging()
     }
@@ -119,6 +136,8 @@ class CallActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy called, stopping ringing")
+        pulseAnimators.forEach { it.cancel() }
+        pulseAnimators.clear()
         stopRinging()
         isRinging = false
         unregisterCallEndedReceiver()
@@ -159,108 +178,292 @@ class CallActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildContentView(): View {
-        val callId = currentCallId
-        val callerId = currentCallerId
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun wrapParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
+
+    /** Barres système transparentes : le dégradé occupe tout l'écran (edge-to-edge). */
+    private fun applySystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+
+    /** "Jean (101)" → ("Jean", "101") ; "101" → ("101", "") ; "" → ("Appel entrant", ""). */
+    private fun splitCaller(display: String): Pair<String, String> {
+        val value = display.trim()
+        if (value.isEmpty()) return "Appel entrant" to ""
+        val match = Regex("^(.*\\S)\\s*\\(([^()]+)\\)$").find(value)
+        if (match != null) return match.groupValues[1] to match.groupValues[2]
+        return value to ""
+    }
+
+    /** Initiales du nom ("Jean Dupont" → "JD"), vide si l'appelant n'est qu'un numéro. */
+    private fun initialsOf(name: String): String {
+        if (name.none { it.isLetter() }) return ""
+        return name.split(Regex("\\s+"))
+            .mapNotNull { word -> word.firstOrNull { it.isLetter() }?.uppercaseChar() }
+            .take(2)
+            .joinToString("")
+    }
+
+    private fun applyCallerInfo() {
+        val (name, number) = splitCaller(currentCallerId)
+        titleView?.text = name
+        subtitleView?.text = number
+        subtitleView?.visibility = if (number.isEmpty()) View.GONE else View.VISIBLE
+        val initials = initialsOf(name)
+        avatarInitialsView?.text = initials
+        avatarInitialsView?.visibility = if (initials.isEmpty()) View.GONE else View.VISIBLE
+        avatarIconView?.visibility = if (initials.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    /** Bouton rond coloré avec icône, et son libellé en dessous. */
+    private fun buildRoundAction(
+        iconRes: Int,
+        color: Int,
+        label: String,
+        onClick: () -> Unit
+    ): Pair<LinearLayout, TextView> {
+        val size = dp(76)
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+        val button = ImageView(this).apply {
+            setImageResource(iconRes)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(22), dp(22), dp(22), dp(22))
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
+                circle,
+                null
+            )
+            elevation = dp(6).toFloat()
+            isClickable = true
+            isFocusable = true
+            contentDescription = label
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            setOnClickListener { onClick() }
+        }
+        val caption = TextView(this).apply {
+            text = label
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            layoutParams = wrapParams().apply { topMargin = dp(12) }
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(button)
+            addView(caption)
+        }
+        return column to caption
+    }
+
+    /** Anneau qui s'agrandit et s'efface en boucle autour de l'avatar. */
+    private fun startPulse(ring: View, delayMs: Long) {
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2000
+            startDelay = delayMs
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                val scale = 1f + 0.55f * t
+                ring.scaleX = scale
+                ring.scaleY = scale
+                ring.alpha = 0.45f * (1f - t)
+            }
+        }
+        ring.alpha = 0f
+        animator.start()
+        pulseAnimators.add(animator)
+    }
+
+    private fun buildContentView(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 72, 48, 72)
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#1E3A8A"), Color.parseColor("#0B1736"))
+            )
+        }
+        // Marges = barres système (statut en haut, navigation en bas).
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(dp(24) + bars.left, dp(48) + bars.top, dp(24) + bars.right, dp(56) + bars.bottom)
+            insets
         }
 
-        val icon = ImageView(this).apply {
-            setImageResource(android.R.drawable.sym_call_incoming)
-            layoutParams = LinearLayout.LayoutParams(120, 120).apply {
-                bottomMargin = 24
+        // En-tête : "Appel entrant" + nom de l'app
+        val header = TextView(this).apply {
+            text = "Appel entrant · CelyaVox"
+            textSize = 15f
+            letterSpacing = 0.04f
+            setTextColor(Color.argb(190, 255, 255, 255))
+            gravity = Gravity.CENTER
+            layoutParams = wrapParams()
+        }
+
+        // Zone centrale : avatar animé, nom, numéro
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+
+        val avatarSize = dp(124)
+        val avatarFrame = FrameLayout(this).apply {
+            clipChildren = false
+            layoutParams = LinearLayout.LayoutParams(dp(200), dp(200)).apply { bottomMargin = dp(20) }
+        }
+        val rings = List(2) {
+            View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+                layoutParams = FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.CENTER)
             }
         }
+        val avatar = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#3B5BDB"))
+                setStroke(dp(3), Color.argb(90, 255, 255, 255))
+            }
+            elevation = dp(4).toFloat()
+            layoutParams = FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.CENTER)
+        }
+        val initials = TextView(this).apply {
+            textSize = 42f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        avatarInitialsView = initials
+        val personIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_call_accept)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER)
+        }
+        avatarIconView = personIcon
+        avatar.addView(initials)
+        avatar.addView(personIcon)
+        rings.forEach { avatarFrame.addView(it) }
+        avatarFrame.addView(avatar)
 
         val title = TextView(this).apply {
-            text = callerId.ifEmpty { "Appel entrant" }
-            textSize = 22f
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = 10
-            }
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = wrapParams()
         }
         titleView = title
 
         val subtitle = TextView(this).apply {
-            text = ""  // Empty subtitle - CallerID already shown in title
-            textSize = 14f
+            textSize = 18f
+            setTextColor(Color.argb(200, 255, 255, 255))
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = 28
-            }
+            layoutParams = wrapParams().apply { topMargin = dp(6) }
         }
         subtitleView = subtitle
 
+        center.addView(avatarFrame)
+        center.addView(title)
+        center.addView(subtitle)
+
+        // Boutons : Refuser (rouge) à gauche, Répondre (vert) à droite
         val actionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
-        val accept = Button(this).apply {
-            text = "Répondre"
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = 16
-            }
-            setOnClickListener {
-                val callId = currentCallId
-                if (callId.isEmpty()) {
-                    Log.w(TAG, "Accept clicked with empty callId")
-                    return@setOnClickListener
-                }
+        val (decline, declineCaption) = buildRoundAction(
+            R.drawable.ic_call_end,
+            Color.parseColor("#E5383B"),
+            "Refuser"
+        ) { onDeclineClicked() }
+        declineButton = decline
+        declineLabel = declineCaption
+
+        val (accept, acceptCaption) = buildRoundAction(
+            R.drawable.ic_call_accept,
+            Color.parseColor("#2FB344"),
+            "Répondre"
+        ) {
+            val callId = currentCallId
+            if (callId.isEmpty()) {
+                Log.w(TAG, "Accept clicked with empty callId")
+            } else {
                 stopRinging()
                 tryAcceptAndOpenMain(callId)
             }
         }
         acceptButton = accept
-        updateAcceptButtonState()
+        acceptLabel = acceptCaption
 
-        val decline = Button(this).apply {
-            text = "Raccrocher"
-            setOnClickListener {
-                val callId = currentCallId
-                val hasNativeCallId = callId.isNotEmpty()
-                if (hasNativeCallId) {
-                    Log.i(TAG, "Hangup clicked, ending callId=$callId")
-                    stopRinging()
-                    val ok = PjsipEngine.instance.hangupCall(callId)
-                    Log.i(TAG, "Hangup action result callId=$callId ok=$ok")
-                    sendBroadcast(
-                        Intent(VoipEngine.ACTION_CALL_TERMINATE_REQUESTED)
-                            .setPackage(packageName)
-                    )
-                    Log.i(TAG, "Broadcasted ACTION_CALL_TERMINATE_REQUESTED from CallActivity")
-                } else {
-                    Log.i(TAG, "Hangup clicked before native callId; closing CallActivity only")
-                    stopRinging()
-                    launchMainActivityInBackground()
-                }
-                finish()
-            }
+        val spacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         }
-        declineButton = decline
-
-        actionsRow.addView(accept)
         actionsRow.addView(decline)
+        actionsRow.addView(spacer)
+        actionsRow.addView(accept)
+        actionsRow.setPadding(dp(24), 0, dp(24), 0)
 
-        root.addView(icon)
-        root.addView(title)
-        root.addView(subtitle)
+        root.addView(header)
+        root.addView(center)
         root.addView(actionsRow)
+
+        applyCallerInfo()
+        updateAcceptButtonState()
+        rings.forEachIndexed { index, ring -> startPulse(ring, index * 1000L) }
         return root
+    }
+
+    private fun onDeclineClicked() {
+        val callId = currentCallId
+        val hasNativeCallId = callId.isNotEmpty()
+        if (hasNativeCallId) {
+            Log.i(TAG, "Hangup clicked, ending callId=$callId")
+            stopRinging()
+            val ok = PjsipEngine.instance.hangupCall(callId)
+            Log.i(TAG, "Hangup action result callId=$callId ok=$ok")
+            sendBroadcast(
+                Intent(VoipEngine.ACTION_CALL_TERMINATE_REQUESTED)
+                    .setPackage(packageName)
+            )
+            Log.i(TAG, "Broadcasted ACTION_CALL_TERMINATE_REQUESTED from CallActivity")
+        } else {
+            Log.i(TAG, "Hangup clicked before native callId; closing CallActivity only")
+            stopRinging()
+            launchMainActivityInBackground()
+        }
+        finish()
     }
 
     private fun startRinging() {
@@ -446,12 +649,14 @@ class CallActivity : AppCompatActivity() {
         val button = acceptButton ?: return
         if (currentCallId.isBlank()) {
             button.isEnabled = false
-            button.text = "Connexion..."
+            button.alpha = 0.45f
+            acceptLabel?.text = "Connexion…"
             Log.i(TAG, "Accept disabled: no PJSIP callId yet")
             return
         }
         button.isEnabled = true
-        button.text = "Répondre"
+        button.alpha = 1f
+        acceptLabel?.text = "Répondre"
         Log.i(TAG, "Accept enabled with PJSIP callId=$currentCallId")
     }
 

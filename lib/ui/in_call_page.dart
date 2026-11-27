@@ -88,7 +88,13 @@ class _InCallPageState extends State<InCallPage> {
   Future<void> _loadBluetoothAvailability() async {
     try {
       final available = await widget.engine.isBluetoothAvailable();
-      if (mounted) setState(() => _bluetoothAvailable = available);
+      if (mounted) {
+        setState(() {
+          _bluetoothAvailable = available;
+          // Au début de l'appel, le natif route l'audio vers le casque Bluetooth s'il est connecté.
+          _bluetoothOn = available && !_speakerOn;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _bluetoothAvailable = false);
     }

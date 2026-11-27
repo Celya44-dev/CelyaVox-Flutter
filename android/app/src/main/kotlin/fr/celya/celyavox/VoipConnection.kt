@@ -95,6 +95,8 @@ open class VoipConnection(
 
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.isMicrophoneMute = false
+        // Casque Bluetooth connecté → l'appel passe dedans ; sinon écouteur.
+        CallAudioRouter.routeDefault(context)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
@@ -129,6 +131,9 @@ open class VoipConnection(
         }
         audioFocusRequest = null
 
+        if (previousMode != null) {
+            CallAudioRouter.release(context)
+        }
         previousMode?.let { audioManager.mode = it }
         previousSpeakerphone?.let { audioManager.isSpeakerphoneOn = it }
         previousMicMute?.let { audioManager.isMicrophoneMute = it }
