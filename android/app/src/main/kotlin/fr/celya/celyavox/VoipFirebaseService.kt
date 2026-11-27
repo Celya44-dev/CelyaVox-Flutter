@@ -285,8 +285,16 @@ class VoipFirebaseService : FirebaseMessagingService() {
         @JvmStatic
         fun scheduleInviteWaitFallback(runnable: Runnable) {
             fallbackRunnable?.let { fallbackHandler.removeCallbacks(it) }
-            fallbackRunnable = runnable
-            fallbackHandler.postDelayed(runnable, INVITE_WAIT_TIMEOUT_MS)
+            // Une fois exécuté, le fallback doit être oublié : sinon fallbackRunnable reste
+            // non-null pour toute la vie du process et les pushs suivants sont ignorés
+            // ("Fallback already scheduled; skipping duplicate").
+            lateinit var wrapped: Runnable
+            wrapped = Runnable {
+                if (fallbackRunnable === wrapped) fallbackRunnable = null
+                runnable.run()
+            }
+            fallbackRunnable = wrapped
+            fallbackHandler.postDelayed(wrapped, INVITE_WAIT_TIMEOUT_MS)
         }
 
         @JvmStatic
@@ -350,6 +358,12 @@ class VoipFirebaseService : FirebaseMessagingService() {
                 if (username.isNullOrBlank() || password.isNullOrBlank() || domain.isNullOrBlank()) {
                     Log.w(TAG, "Skipping SIP register: missing provisioning data")
                     return@Thread
+                }
+                // Process démarré par le push (pas de MainActivity) : sans VoipEngine,
+                // personne ne traite l'événement natif "incoming_call".
+                if (!PjsipEngine.instance.hasCallback()) {
+                    Log.i(TAG, "No VoipEngine attached; creating headless engine for incoming call")
+                    VoipEngine().initialize(applicationContext)
                 }
                 // Enregistrement temporaire : unregister automatique une fois l'appel terminé
                 // (ou après un délai si aucun appel n'arrive) tant que l'app reste en arrière-plan.

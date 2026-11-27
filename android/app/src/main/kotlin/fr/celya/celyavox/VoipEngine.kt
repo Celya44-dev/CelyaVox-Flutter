@@ -85,8 +85,11 @@ class VoipEngine(
 
     fun dispose() {
         eventChannel?.setStreamHandler(null)
+        eventChannel = null
         eventSink = null
-        sipEngine.setCallback(null)
+        // On reste le callback PJSIP : le process (et le compte SIP) survit souvent à
+        // MainActivity. Sans callback, un INVITE reçu après un réveil par push serait
+        // ignoré (ni écran d'appel, ni matchInvite). Un nouveau VoipEngine le remplacera.
         stopAudioDeviceMonitoring()
         stopFcmTokenMonitoring()
     }

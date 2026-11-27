@@ -96,83 +96,20 @@ static void on_call_sdp_created(pjsua_call_id call_id, pjmedia_sdp_session *sdp,
     }
 }
 
-// Custom PJSIP logger callback pour tracer TOUTES les trames SIP
+// Niveau de log PJSIP (0 = rien, 1 = erreurs, 2 = warnings, 3 = infos, 4 = + trames SIP
+// complètes, 5-6 = debug/trace très verbeux). Passer à 4 pour diagnostiquer la signalisation.
+static const int kPjsipLogLevel = 3;
+
+// Redirige les logs PJSIP vers logcat (tag PjsipNative), une ligne par message.
 static void pjsip_log_callback(int level, const char *data, int len) {
-    // DIAGNOSTIC: Log that callback was invoked at all
-    static bool first_call = true;
-    static int msg_count = 0;
-    if (first_call) {
-        LOGI(">>> CALLBACK INVOKED: pjsip_log_callback called for the FIRST TIME - logging is working!");
-        first_call = false;
-    }
-    
-    // Log TOUTES les lignes PJSIP (level 0 and above - CAPTURE EVERYTHING)
-    if (data && len > 0) {  // CAPTURE ALL LEVELS - no filtering
-        msg_count++;
-        
-        // Formater le log - BUFFER AGRANDI pour capturer les messages complets
-        char log_buf[2048];  // Increased from 512 to capture full PJSIP messages
-        int copy_len = (len < 2000) ? len : 2000;  // Copy up to 2000 bytes
-        strncpy(log_buf, data, copy_len);
-        log_buf[copy_len] = '\0';
-        
-        // Retirer le newline final si présent
-        if (copy_len > 0 && log_buf[copy_len-1] == '\n') {
-            log_buf[copy_len-1] = '\0';
-        }
-        
-        // DEBUG: Log message brut SANS FILTRE - afficher tous les messages
-        LOGI(">>> RAW CALLBACK #%d (level=%d): %s", msg_count, level, log_buf);
-        
-        // Préfixer avec "SIP TRAME:" pour faciliter les grep
-        // Colorer selon le contenu pour mieux identifier les trames importantes
-        if (strstr(log_buf, "INVITE")) {
-            LOGI("=== SIP MSG [INVITE] %s", log_buf);
-        } else if (strstr(log_buf, "SUBSCRIBE")) {
-            LOGI("=== SIP MSG [SUBSCRIBE] %s", log_buf);
-        } else if (strstr(log_buf, "401") || strstr(log_buf, "Unauthorized")) {
-            LOGW("=== SIP MSG [401 AUTH REQUIRED] %s", log_buf);
-        } else if (strstr(log_buf, "200") || strstr(log_buf, "200 OK")) {
-            LOGI("=== SIP MSG [200 OK] %s", log_buf);
-        } else if (strstr(log_buf, "NOTIFY")) {
-            LOGI("=== SIP MSG [NOTIFY] %s", log_buf);
-        } else if (strstr(log_buf, "REGISTER") || strstr(log_buf, "registration")) {
-            LOGI("=== SIP MSG [REGISTER] %s", log_buf);
-        } else if (strstr(log_buf, "WWW-Authenticate") || strstr(log_buf, "Authorization")) {
-            LOGW("=== SIP MSG [AUTH] %s", log_buf);
-        } else if (strstr(log_buf, "Contact")) {
-            LOGW("=== SIP MSG [CONTACT] *** %s", log_buf);
-        } else if (strstr(log_buf, "Via")) {
-            LOGI("=== SIP MSG [VIA] %s", log_buf);
-        } else if (strstr(log_buf, "Route")) {
-            LOGW("=== SIP MSG [ROUTE] *** %s", log_buf);
-        } else if (strstr(log_buf, "target") || strstr(log_buf, "Target") || strstr(log_buf, "server") || strstr(log_buf, "Server")) {
-            LOGW("=== SIP MSG [TARGET] *** %s", log_buf);
-        } else if (strstr(log_buf, "Unsupported") || strstr(log_buf, "unsupported") || 
-                   strstr(log_buf, "EUNSUPTRANSPORT") || strstr(log_buf, "transport")) {
-            // Log TOUS les messages sur les transports avec maximum de détail
-            LOGW("=== SIP MSG [TRANSPORT ISSUE] *** %s", log_buf);
-        } else if (strstr(log_buf, "tsx") || strstr(log_buf, "tsxacb") || strstr(log_buf, "transaction")) {
-            LOGI("=== SIP MSG [TRANSACTION] %s", log_buf);
-        } else if (strstr(log_buf, "Unsupported") || strstr(log_buf, "PJSIP_EUNSUPTRANSPORT") ||
-                   strstr(log_buf, "FAILED") || strstr(log_buf, "Error") || strstr(log_buf, "error") || 
-                   strstr(log_buf, "failure") || strstr(log_buf, "Failure") ||
-                   strstr(log_buf, "Temporary failure")) {
-            LOGW("=== SIP MSG [ERROR] *** %s", log_buf);
-        } else if (strstr(log_buf, "next server") || strstr(log_buf, "Next server") || 
-                   strstr(log_buf, "will try") || strstr(log_buf, "failover")) {
-            LOGW("=== SIP MSG [FAILOVER] *** %s", log_buf);
-        } else if (strstr(log_buf, "SIP/2.0")) {
-            // Toute ligne contenant SIP/2.0 (request ou response)
-            LOGI("=== SIP MSG [SIP FRAME] %s", log_buf);
-        } else if (strstr(log_buf, "pjsua") || strstr(log_buf, "evsub")) {
-            // Messages PJSIP relatifs à la subscription
-            LOGI("=== SIP LOG [PJSUA] %s", log_buf);
-        } else {
-            // Toutes les autres lignes aussi (ne pas filtrer)
-            LOGI("=== SIP LOG [OTHER] %s", log_buf);
-        }
-    }
+    if (!data || len <= 0) return;
+    int prio = level <= 1 ? ANDROID_LOG_ERROR
+             : level == 2 ? ANDROID_LOG_WARN
+             : level == 3 ? ANDROID_LOG_INFO
+             : ANDROID_LOG_DEBUG;
+    // Retire le saut de ligne final ajouté par PJSIP.
+    if (data[len - 1] == '\n') len--;
+    __android_log_print(prio, LOG_TAG, "%.*s", len, data);
 }
 
 static JNIEnv *attach_thread(bool *did_attach) {
@@ -645,11 +582,11 @@ static bool ensure_endpoint() {
 
     pjsua_logging_config log_cfg;
     pjsua_logging_config_default(&log_cfg);
-    log_cfg.console_level = 6;  // TRACE level (maximum verbosity - shows ALL SIP messages)
-    log_cfg.level = 6;          // File level aussi - captures everything
-    log_cfg.msg_logging = PJ_TRUE;  // Activer logging des messages SIP
-    log_cfg.decor = PJ_LOG_HAS_SENDER | PJ_LOG_HAS_LEVEL_TEXT | PJ_LOG_HAS_MICRO_SEC;  // Include microseconds for timing
-    LOGI(">>> pjsua_logging_config: console_level=%d, level=%d, msg_logging=%d", log_cfg.console_level, log_cfg.level, log_cfg.msg_logging);
+    log_cfg.console_level = kPjsipLogLevel;
+    log_cfg.level = kPjsipLogLevel;
+    // Trames SIP complètes (émises au niveau 4 : visibles seulement si kPjsipLogLevel >= 4).
+    log_cfg.msg_logging = PJ_TRUE;
+    log_cfg.decor = PJ_LOG_HAS_SENDER | PJ_LOG_HAS_LEVEL_TEXT;
 
     pjsua_media_config media_cfg;
     pjsua_media_config_default(&media_cfg);
@@ -667,17 +604,10 @@ static bool ensure_endpoint() {
         return false;
     }
 
-    // CRITICAL: Enable custom logging AFTER pjsua_init() so PJSIP is ready to dispatch logs
-    LOGI("=== SIP TRACING ENABLED: Registering custom PJSIP logger callback AFTER init");
+    // Redirige les logs PJSIP vers logcat (après pjsua_init, qui installe son propre writer).
     pj_log_set_log_func(&pjsip_log_callback);
-    pj_log_set_level(6);  // Level 6 = maximum debug (DBG) - highest verbosity
-    LOGI(">>> pjsua_init: PJSIP log level set to 6 (DEBUG) for maximum detailed debugging");
-    LOGI(">>> pjsua_init: Custom log callback registered - all PJSIP messages will now be captured");
-    
-    // VERIFICATION: Confirm log level is really 6
-    pj_log_set_level(6);  // Set again to ensure it sticks
-    LOGI(">>> CRITICAL VERIFICATION: Log level RECONFIRMED to 6 - all modules should now produce full debug traces");
-    LOGI(">>> If you don't see many more RAW CALLBACK messages, the logging config is being overridden");
+    pj_log_set_level(kPjsipLogLevel);
+    LOGI("PJSIP log level=%d", kPjsipLogLevel);
 
     // Register PJSIP module to intercept NOTIFY messages
     {

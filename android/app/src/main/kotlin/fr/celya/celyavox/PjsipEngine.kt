@@ -76,6 +76,8 @@ class PjsipEngine private constructor() {
         callback = cb
     }
 
+    fun hasCallback(): Boolean = callback != null
+
     fun isRegistered(): Boolean = registered.get()
 
     fun setRegistered(value: Boolean) {
