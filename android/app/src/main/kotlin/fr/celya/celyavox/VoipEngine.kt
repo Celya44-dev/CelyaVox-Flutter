@@ -54,6 +54,9 @@ class VoipEngine(
     private var ringbackShouldPlay: Boolean = false
     /** Appelant de chaque appel, indexé par le numéro d'appel PJSIP (callId). */
     private val callerInfoMap = mutableMapOf<String, CallerInfo>()
+    /** Appels entrants en cours, et ceux qui ont été décrochés (callId PJSIP). */
+    private val incomingCallIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val connectedCallIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     init {
         messenger?.let { bindEventChannel(it) }
@@ -671,6 +674,10 @@ class VoipEngine(
                     pushCallId = sipEngine.getPushCallId(message).orEmpty(),
                 )
                 callerInfoMap[message] = callerInfo
+                // Les numéros d'appel PJSIP sont réutilisés : repartir d'un état propre.
+                incomingCallIds.add(message)
+                connectedCallIds.remove(message)
+                sipEngine.consumeLocalHangup(message)
 
                 // Le push en attente n'est soldé que si CET INVITE lui correspond
                 // (X-Push-Call-Id, sinon numéro de l'appelant). Un autre appel qui arrive
@@ -750,6 +757,7 @@ class VoipEngine(
                 )
             }
             "call_connected" -> {
+                connectedCallIds.add(message)
                 VoipConnectionService.markCallActive(message)
                 // Reset FCM wakeup flag since call is now accepted and active
                 VoipFirebaseService.setFcmWakeup(false)
@@ -847,56 +855,37 @@ class VoipEngine(
                 VoipFirebaseService.cancelSimpleIncomingNotification(ctx)
             }
             
-            // Check if this is a call cancellation (487 Request Terminated) and app was woken by FCM
-            val isRequestTerminated = reason?.contains("487") == true
-            
-            if (isRequestTerminated) {
-                val wasWokenByFcm = VoipFirebaseService.consumeFcmWakeup()
-                if (wasWokenByFcm) {
-                    // Get CallerID from SIP call info and parse it
-                    val callerId = callerInfoMap[callId]?.display
-                        ?: parseCallerInfo(sipEngine.getCallerInfo(callId)).display
-                    VoipFirebaseService.showCancelledCallNotification(ctx, reason ?: "Appel annulé", callerId)
-                    
-                    // Send minimize app broadcast after a delay to allow CallActivity to close first
-                    mainHandler.postDelayed(
-                        {
-                            try {
-                                val intent = Intent(ACTION_MINIMIZE_APP).apply {
-                                    setPackage(ctx.packageName)
-                                }
-                                ctx.sendBroadcast(intent)
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Failed to send minimize broadcast", e)
-                            }
-                        },
-                        500L // Wait 500ms for CallActivity to close
-                    )
-                }
-            } else {
-                // Reset FCM wakeup flag for normal call termination
-                VoipFirebaseService.setFcmWakeup(false)
-            }
-            
+            VoipFirebaseService.setFcmWakeup(false)
+
+            // Appel entrant jamais décroché : l'app reste (ou retourne) en veille.
+            //  - rejeté par l'utilisateur (notification / CallActivity) : rien de plus ;
+            //  - non répondu (l'appelant a raccroché, timeout...) : notification d'appel manqué.
+            val wasIncoming = incomingCallIds.remove(callId)
+            val wasAnswered = connectedCallIds.remove(callId)
+            val rejectedByUser = sipEngine.consumeLocalHangup(callId)
+            val unansweredIncoming = wasIncoming && !wasAnswered
+
             try {
                 ctx.sendBroadcast(Intent(ACTION_CALL_ENDED).setPackage(ctx.packageName))
                 Log.i(TAG, "Broadcasted ACTION_CALL_ENDED")
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to broadcast ACTION_CALL_ENDED", e)
             }
-            try {
-                ctx.startActivity(
-                    Intent(ctx, MainActivity::class.java).apply {
-                        action = ACTION_CALL_ENDED
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    }
-                )
-                Log.i(TAG, "Dispatched ACTION_CALL_ENDED intent to MainActivity")
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to dispatch ACTION_CALL_ENDED intent", e)
+
+            if (unansweredIncoming) {
+                if (rejectedByUser) {
+                    Log.i(TAG, "Incoming call $callId rejected by user ($reason)")
+                } else {
+                    val callerId = callerInfoMap[callId]?.display
+                        ?: parseCallerInfo(sipEngine.getCallerInfo(callId)).display
+                    Log.i(TAG, "Incoming call $callId missed ($reason); showing missed call notification")
+                    VoipFirebaseService.showCancelledCallNotification(ctx, reason ?: "", callerId)
+                }
             }
+            // MainActivity n'est jamais relancée en fin d'appel : si l'app était en veille
+            // elle y reste (le broadcast ACTION_CALL_ENDED renvoie aussi en arrière-plan une
+            // MainActivity ouverte sur l'écran verrouillé pour l'appel). L'unregister est
+            // géré par PjsipEngine dès réception de call_ended.
         }
         // Clean up stored CallerID
         callerInfoMap.remove(callId)

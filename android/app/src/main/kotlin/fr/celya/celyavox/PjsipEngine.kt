@@ -33,10 +33,6 @@ class PjsipEngine private constructor() {
         @Volatile
         private var callback: Callback? = null
 
-        /** Délai après la fin d'un appel avant de vérifier s'il faut se désenregistrer
-         *  (laisse le temps à MainActivity de revenir au premier plan et de se ré-enregistrer). */
-        private const val CALL_END_GRACE_MS = 1_500L
-
         /** Si un push a réveillé l'app mais qu'aucun appel n'est en cours après ce délai,
          *  on se désenregistre (INVITE jamais reçu, appel annulé...). */
         private const val PUSH_IDLE_TIMEOUT_MS = 45_000L
@@ -49,7 +45,7 @@ class PjsipEngine private constructor() {
                 // Tenu à jour ici aussi, pour le cas où l'app est réveillée par un push sans
                 // moteur Flutter (callback null).
                 "registration" -> instance.registered.set(message.startsWith("200"))
-                "call_ended" -> instance.scheduleIdleUnregisterCheck(CALL_END_GRACE_MS)
+                "call_ended" -> instance.unregisterAsapAfterCall()
             }
             callback?.onEvent(type, message)
         }
@@ -164,6 +160,27 @@ class PjsipEngine private constructor() {
         }
     }
 
+    /**
+     * Fin d'appel : l'app n'est pas relancée, donc si elle est en veille on se
+     * désenregistre tout de suite (si un unregister était en attente : push, ou app mise
+     * en arrière-plan pendant l'appel). call_ended est émis pendant
+     * on_call_state(DISCONNECTED), avant que PJSIP libère l'appel : on vérifie toutes
+     * les 50 ms (max ~1 s) que le compteur d'appels est retombé à 0.
+     */
+    fun unregisterAsapAfterCall() {
+        mainHandler.removeCallbacks(idleUnregisterCheck)
+        mainHandler.post(object : Runnable {
+            var attemptsLeft = 20
+            override fun run() {
+                if (activeCallCount() > 0 && attemptsLeft-- > 0) {
+                    mainHandler.postDelayed(this, 50L)
+                    return
+                }
+                runIdleUnregisterCheck()
+            }
+        })
+    }
+
     private fun scheduleIdleUnregisterCheck(delayMs: Long) {
         mainHandler.removeCallbacks(idleUnregisterCheck)
         mainHandler.postDelayed(idleUnregisterCheck, delayMs)
@@ -216,6 +233,12 @@ class PjsipEngine private constructor() {
         return ok
     }
 
+    /** Appels raccrochés/rejetés par l'utilisateur (≠ annulés par l'appelant). */
+    private val localHangups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** true si l'utilisateur a lui-même raccroché/rejeté cet appel (et oublie l'info). */
+    fun consumeLocalHangup(callId: String): Boolean = localHangups.remove(callId.trim())
+
     @Synchronized
     fun hangupCall(callId: String): Boolean {
         val ready = initialized.get()
@@ -228,6 +251,7 @@ class PjsipEngine private constructor() {
             Log.w(TAG, "hangupCall ignored: invalid callId=$callId")
             return false
         }
+        localHangups.add(normalized)
         return try {
             nativeHangupCall(normalized)
         } catch (t: Throwable) {

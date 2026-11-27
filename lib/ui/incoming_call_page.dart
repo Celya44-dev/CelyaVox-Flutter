@@ -45,6 +45,15 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
   void initState() {
     super.initState();
 
+    // Page empilée pendant que l'app était en arrière-plan et construite seulement au
+    // retour au premier plan : si l'appel est déjà terminé (non décroché, rejeté depuis
+    // la notification), ne pas sonner et fermer la page.
+    if (!VoipEvents.isCallActive(widget.callId)) {
+      AppLogger.instance.log('>>> IncomingCallPage: call ${widget.callId} already ended; closing without ringing');
+      WidgetsBinding.instance.addPostFrameCallback((_) => _closeThisPage());
+      return;
+    }
+
     _startRinging();
     _loadSavedContact();
     _listenCallEvents();

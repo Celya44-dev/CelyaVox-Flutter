@@ -176,9 +176,32 @@ class VoipEvents {
 
   static Stream<VoipEvent>? _cached;
 
+  /// Appels (callId PJSIP) non terminés, d'après les évènements reçus.
+  static final Set<String> _activeCallIds = <String>{};
+
+  /// false si l'appel s'est déjà terminé. Une page empilée pendant que l'app est en
+  /// arrière-plan n'est construite qu'au retour au premier plan : le call_ended a pu
+  /// passer entre-temps sans qu'elle l'écoute.
+  static bool isCallActive(String callId) => _activeCallIds.contains(callId);
+
+  static VoipEvent _track(VoipEvent event) {
+    // Opérations idempotentes : map() s'exécute une fois par abonné du flux broadcast.
+    switch (event) {
+      case IncomingCallEvent(:final callId):
+      case OutgoingCallEvent(:final callId):
+      case CallConnectedEvent(:final callId):
+        if (callId.isNotEmpty) _activeCallIds.add(callId);
+      case CallEndedEvent(:final callId):
+        _activeCallIds.remove(callId);
+      default:
+        break;
+    }
+    return event;
+  }
+
   static Stream<VoipEvent> get stream => _cached ??= _eventChannel
       .receiveBroadcastStream()
-      .map((event) => VoipEvent.fromMap(event as Map<dynamic, dynamic>))
+      .map((event) => _track(VoipEvent.fromMap(event as Map<dynamic, dynamic>)))
       .handleError((error) {
     // Propagate as PlatformException for consistency.
     if (error is PlatformException) throw error;
