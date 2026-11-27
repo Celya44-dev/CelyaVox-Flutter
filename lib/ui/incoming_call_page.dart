@@ -7,8 +7,10 @@ import '../log/app_logger.dart';
 import '../voip/voip_engine.dart';
 import '../voip/voip_events.dart';
 import '../platform/microphone_permission.dart';
+import '../theme/app_theme.dart';
 import 'call_screens.dart';
 import 'in_call_page.dart';
+import 'widgets/celya_widgets.dart';
 
 class IncomingCallPage extends StatefulWidget {
   const IncomingCallPage({
@@ -215,47 +217,56 @@ class _IncomingCallPageState extends State<IncomingCallPage> {
 
   @override
   Widget build(BuildContext context) {
-    // callerId est déjà mis en forme côté natif ("Jean (101)").
-    final displayText = widget.callerId.trim().isNotEmpty ? widget.callerId.trim() : 'Appel entrant';
+    // callerId est déjà mis en forme côté natif ("Jean (101)") : même découpage que l'écran natif.
+    final (name, number) = splitCaller(widget.callerId);
+    final colors = CelyaColors.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Appel entrant')),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.ring_volume, size: 64),
-            const SizedBox(height: 16),
-            Text(
-              displayText,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            if (_savedContactName != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  _savedContactName!,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-            const SizedBox(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+      body: CallGradientBackground(
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 40),
+            child: Column(
               children: [
-                ElevatedButton.icon(
-                  onPressed: _isProcessing ? null : _accept,
-                  icon: const Icon(Icons.call),
-                  label: const Text('Accepter'),
+                Text(
+                  'Appel entrant · CelyaVox',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.75),
+                    fontSize: 15,
+                    letterSpacing: 0.6,
+                  ),
                 ),
-                const SizedBox(width: 16),
-                OutlinedButton.icon(
-                  onPressed: _isProcessing ? null : _decline,
-                  icon: const Icon(Icons.call_end),
-                  label: const Text('Refuser'),
+                Expanded(
+                  child: CallerHeader(
+                    name: name,
+                    number: number,
+                    savedContactName: _savedContactName,
+                    pulsing: true,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      RoundCallButton(
+                        icon: Icons.call_end,
+                        color: colors.decline,
+                        label: 'Refuser',
+                        onPressed: _isProcessing ? null : _decline,
+                      ),
+                      RoundCallButton(
+                        icon: Icons.call,
+                        color: colors.accept,
+                        label: 'Répondre',
+                        onPressed: _isProcessing ? null : _accept,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -209,7 +209,7 @@ class VoipEvents {
       case CallConnectedEvent(:final callId):
         if (callId.isNotEmpty) {
           _activeCallIds.add(callId);
-          _connected[callId] = event as CallConnectedEvent;
+          _connected[callId] = event;
         }
       case CallEndedEvent(:final callId):
         _activeCallIds.remove(callId);

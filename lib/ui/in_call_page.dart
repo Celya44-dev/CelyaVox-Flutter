@@ -7,8 +7,10 @@ import '../log/app_logger.dart';
 import '../voip/voip_engine.dart';
 import '../voip/voip_events.dart';
 import '../platform/microphone_permission.dart';
+import '../theme/app_theme.dart';
 import 'call_screens.dart';
 import 'dialpad_page.dart';
+import 'widgets/celya_widgets.dart';
 
 class InCallPage extends StatefulWidget {
   const InCallPage({
@@ -49,11 +51,16 @@ class _InCallPageState extends State<InCallPage> {
   String _activeCallerId = '';
   String? _savedContactName;
   StreamSubscription<VoipEvent>? _eventsSub;
+  /// Début de la communication (pour la durée affichée), null tant que non connecté.
+  DateTime? _connectedAt;
+  Timer? _durationTimer;
 
   @override
   void initState() {
     super.initState();
     _activeCallerId = widget.callerId;
+    // Appel entrant : cette page s'ouvre une fois décroché, l'appel est déjà connecté.
+    if (!widget.isOutgoing) _startDuration();
     // Si l'écran a été ouvert sans réservation (ex. chemin non prévu), on réserve quand même.
     CallScreens.claim(widget.callId);
     AppLogger.instance.log('>>> InCallPage.initState: callId=${widget.callId}, callerId=${widget.callerId}, outgoing=${widget.isOutgoing}');
@@ -63,8 +70,17 @@ class _InCallPageState extends State<InCallPage> {
     _listenCallUpdates();
   }
 
+  void _startDuration() {
+    if (_connectedAt != null) return;
+    _connectedAt = DateTime.now();
+    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
+    _durationTimer?.cancel();
     _eventsSub?.cancel();
     _stopRinging();
     CallScreens.release(widget.callId);
@@ -154,6 +170,7 @@ class _InCallPageState extends State<InCallPage> {
         AppLogger.instance.log('>>> InCallPage.CallConnectedEvent: callId=${event.callId}, callerId=${event.callerId}');
         if (mounted) {
           setState(() {
+            _startDuration();
             // Only update callerId if the event has one, preserve the initial value if empty
             if (event.callerId.isNotEmpty) {
               _activeCallerId = event.callerId;
@@ -277,101 +294,147 @@ class _InCallPageState extends State<InCallPage> {
     );
   }
 
+  /// Ligne d'état sous l'appelant : durée une fois connecté, sinon "Appel…".
+  String get _statusText {
+    final start = _connectedAt;
+    if (start == null) return widget.isOutgoing ? 'Appel en cours…' : 'Connexion…';
+    final elapsed = DateTime.now().difference(start);
+    final h = elapsed.inHours;
+    final m = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final s = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+
   @override
   Widget build(BuildContext context) {
-    // callerId est déjà mis en forme côté natif : pas de nouveau découpage ici.
-    final displayText = _activeCallerId.isNotEmpty ? _activeCallerId : 'Appel en cours';
-    AppLogger.instance.log('>>> InCallPage.build: _activeCallerId="$_activeCallerId", displayText="$displayText"');
+    // callerId est déjà mis en forme côté natif ("Jean (101)") : même découpage que l'écran natif.
+    final (name, number) = splitCaller(_activeCallerId, fallback: 'Appel en cours');
+    final colors = CelyaColors.of(context);
+
     return PopScope(
       canPop: false,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Appel en cours')),
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.call, size: 48),
-              const SizedBox(height: 12),
-              Text(
-                displayText,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              if (_savedContactName != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    _savedContactName!,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ),
-              const SizedBox(height: 24),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                alignment: WrapAlignment.center,
+        body: CallGradientBackground(
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 40),
+              child: Column(
                 children: [
-                  ElevatedButton.icon(
-                    onPressed: _toggleSpeaker,
-                    icon: Icon(_speakerOn ? Icons.volume_up : Icons.volume_mute),
-                    label: Text(_speakerOn ? 'Haut-parleur' : 'Écouteur'),
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: _bluetoothAvailable ? _toggleBluetooth : null,
-                    icon: const Icon(Icons.bluetooth_audio),
-                    label: Text(
-                      _bluetoothOn
-                          ? (_bluetoothName.isNotEmpty ? _bluetoothName : 'Bluetooth')
-                          : 'Bluetooth off',
+                  Text(
+                    'Appel en cours · CelyaVox',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.75),
+                      fontSize: 15,
+                      letterSpacing: 0.6,
                     ),
                   ),
-                  ElevatedButton.icon(
-                    onPressed: _toggleMute,
-                    icon: Icon(_muted ? Icons.mic_off : Icons.mic),
-                    label: Text(_muted ? 'Muet' : 'Micro'),
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: _showDtmf
+                          ? _DtmfPad(key: const ValueKey('dtmf'), onDigit: _sendDtmf)
+                          : CallerHeader(
+                              key: const ValueKey('caller'),
+                              name: name,
+                              number: number,
+                              savedContactName: _savedContactName,
+                              status: _statusText,
+                            ),
+                    ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () => setState(() => _showDtmf = !_showDtmf),
-                    icon: const Icon(Icons.dialpad),
-                    label: Text(_showDtmf ? 'Masquer clavier' : 'Clavier'),
+                  _buildControls(),
+                  const SizedBox(height: 36),
+                  RoundCallButton(
+                    icon: Icons.call_end,
+                    color: colors.decline,
+                    label: _isHangingUp ? 'Raccrochage…' : 'Raccrocher',
+                    onPressed: _isHangingUp ? null : _hangup,
                   ),
                 ],
               ),
-              if (_showDtmf) ...[
-                const SizedBox(height: 20),
-                SizedBox(
-                  width: 260,
-                  child: GridView.count(
-                    crossAxisCount: 3,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    children: const [
-                      '1','2','3','4','5','6','7','8','9','*','0','#'
-                    ].map((digit) {
-                      return ElevatedButton(
-                        onPressed: () => _sendDtmf(digit),
-                        child: Text(
-                          digit,
-                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                        ),
-                      );
-                    }).toList(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildControls() {
+    final bluetoothLabel = _bluetoothOn && _bluetoothName.isNotEmpty ? _bluetoothName : 'Bluetooth';
+    // Une seule ligne de 4 commandes, chacune prend un quart de la largeur.
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final control in _controls(bluetoothLabel)) Expanded(child: control),
+      ],
+    );
+  }
+
+  List<Widget> _controls(String bluetoothLabel) {
+    return [
+        CallControlButton(
+          icon: _muted ? Icons.mic_off : Icons.mic_none,
+          label: _muted ? 'Muet' : 'Micro',
+          active: _muted,
+          onPressed: _toggleMute,
+        ),
+        CallControlButton(
+          icon: Icons.dialpad,
+          label: _showDtmf ? 'Masquer' : 'Clavier',
+          active: _showDtmf,
+          onPressed: () => setState(() => _showDtmf = !_showDtmf),
+        ),
+        CallControlButton(
+          icon: Icons.volume_up,
+          label: 'Haut-parleur',
+          active: _speakerOn,
+          onPressed: _toggleSpeaker,
+        ),
+        CallControlButton(
+          icon: Icons.bluetooth_audio,
+          label: bluetoothLabel,
+          active: _bluetoothOn,
+          onPressed: _bluetoothAvailable ? _toggleBluetooth : null,
+        ),
+    ];
+  }
+}
+
+/// Clavier DTMF pendant l'appel, touches translucides sur le dégradé.
+class _DtmfPad extends StatelessWidget {
+  const _DtmfPad({super.key, required this.onDigit});
+
+  final ValueChanged<String> onDigit;
+
+  @override
+  Widget build(BuildContext context) {
+    const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+    return Center(
+      child: SizedBox(
+        width: 270,
+        child: GridView.count(
+          crossAxisCount: 3,
+          mainAxisSpacing: 14,
+          crossAxisSpacing: 14,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          children: [
+            for (final digit in digits)
+              Material(
+                color: Colors.white.withValues(alpha: 0.14),
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => onDigit(digit),
+                  child: Center(
+                    child: Text(
+                      digit,
+                      style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w500),
+                    ),
                   ),
                 ),
-              ],
-              ElevatedButton.icon(
-                onPressed: _isHangingUp ? null : _hangup,
-                icon: const Icon(Icons.call_end),
-                label: Text(_isHangingUp ? 'Raccrochage...' : 'Raccrocher'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.redAccent,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(200, 48),
-                ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );

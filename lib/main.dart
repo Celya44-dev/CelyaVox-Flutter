@@ -6,8 +6,10 @@ import 'package:flutter/foundation.dart';
 
 import 'provisioning/provisioning_page.dart';
 import 'provisioning/provisioning_state.dart';
+import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'ui/dialpad_page.dart';
+import 'ui/widgets/celya_widgets.dart';
 import 'log/app_logger.dart';
 import 'voip/fcm_token_manager.dart';
 import 'voip/fcm_token_sync.dart';
@@ -105,28 +107,21 @@ class _VoipAppState extends State<VoipApp> with WidgetsBindingObserver {
         builder: (context, _) {
           print('[VoipApp.builder] Building MaterialApp');
           return MaterialApp(
-            title: 'VoIP Demo',
-            theme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(
-                seedColor: Colors.blue,
-                brightness: Brightness.light,
-              ),
-              useMaterial3: true,
-            ),
-            darkTheme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(
-                seedColor: Colors.blue,
-                brightness: Brightness.dark,
-              ),
-              useMaterial3: true,
-            ),
+            title: 'CelyaVox',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
             themeMode: _themeController.mode,
             home: FutureBuilder<bool>(
               future: ProvisioningState.isProvisioned(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
                   return const Scaffold(
-                    body: Center(child: CircularProgressIndicator()),
+                    body: CallGradientBackground(
+                      child: Center(
+                        child: CircularProgressIndicator(color: Colors.white),
+                      ),
+                    ),
                   );
                 }
                 final isProvisioned = snapshot.data ?? false;

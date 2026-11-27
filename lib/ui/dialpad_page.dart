@@ -5,6 +5,7 @@ import 'dart:async';
 import '../api/celyavox_api.dart';
 import '../contacts/saved_contacts_store.dart';
 import '../provisioning/provisioning_channel.dart';
+import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
 import '../log/app_logger.dart';
 import '../voip/voip_events.dart';
@@ -15,6 +16,7 @@ import 'call_screens.dart';
 import 'in_call_page.dart';
 import 'settings_page.dart';
 import 'incoming_call_page.dart';
+import 'widgets/celya_widgets.dart';
 
 enum _AppMenuAction { settings, toggleTheme }
 
@@ -788,15 +790,11 @@ class _DialpadPageState extends State<DialpadPage> {
   }
 
   Widget _buildFavoritesTab() {
-    return const Center(
-      child: Padding(
-        padding: EdgeInsets.all(16),
-        child: Text(
-          'Ceci est une version Beta de l\'application pour mobile.\nEn cas de difficulté, merci de contacter CELYA.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 16),
-        ),
-      ),
+    return const EmptyState(
+      icon: Icons.star_rounded,
+      title: 'Version Beta',
+      message: 'Ceci est une version Beta de l\'application pour mobile.\n'
+          'En cas de difficulté, merci de contacter CELYA.',
     );
   }
 
@@ -948,7 +946,6 @@ class _DialpadPageState extends State<DialpadPage> {
           TextField(
             controller: _contactSearchController,
             decoration: InputDecoration(
-              border: const OutlineInputBorder(),
               labelText: 'Recherche contact',
               hintText: 'Tapez au moins 3 caractères',
               prefixIcon: const Icon(Icons.search),
@@ -982,33 +979,45 @@ class _DialpadPageState extends State<DialpadPage> {
               children: [
                 ListView(
                   children: [
-                    const Text(
-                      'Contacts sauvegardés',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 6),
+                    const SectionHeader('Contacts sauvegardés'),
                     if (_contactPageSavedContacts.isEmpty)
                       const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text('Aucun contact sauvegardé'),
+                        padding: EdgeInsets.only(top: 24),
+                        child: EmptyState(
+                          icon: Icons.contacts_rounded,
+                          title: 'Aucun contact sauvegardé',
+                          message: 'Recherchez un contact puis ajoutez-le avec +.',
+                        ),
                       )
                     else
                       ..._contactPageSavedContacts.map(
-                        (contact) => ListTile(
-                          leading: const Icon(Icons.person),
-                          title: Text(contact.name.isEmpty ? 'Sans nom' : contact.name),
-                          subtitle: Text(
-                            contact.ou.isEmpty
-                                ? contact.number
-                                : '${contact.ou}\n${contact.number}',
+                        (contact) => Card(
+                          child: ListTile(
+                            leading: ListAvatar(name: contact.name),
+                            title: Text(contact.name.isEmpty ? 'Sans nom' : contact.name),
+                            subtitle: Text(
+                              contact.ou.isEmpty
+                                  ? contact.number
+                                  : '${contact.ou}\n${contact.number}',
+                            ),
+                            isThreeLine: contact.ou.isNotEmpty,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: Icon(Icons.call, color: CelyaColors.of(context).accept),
+                                  tooltip: 'Appeler',
+                                  onPressed: () => _callSavedContact(contact),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline),
+                                  tooltip: 'Supprimer',
+                                  onPressed: () => _removeSavedContact(contact, isFavorites: false),
+                                ),
+                              ],
+                            ),
+                            onTap: () => _callSavedContact(contact),
                           ),
-                          isThreeLine: contact.ou.isNotEmpty,
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline),
-                            tooltip: 'Supprimer',
-                            onPressed: () => _removeSavedContact(contact, isFavorites: false),
-                          ),
-                          onTap: () => _callSavedContact(contact),
                         ),
                       ),
                   ],
@@ -1019,15 +1028,16 @@ class _DialpadPageState extends State<DialpadPage> {
                     child: Container(
                       margin: const EdgeInsets.only(top: 4),
                       constraints: const BoxConstraints(maxHeight: 260),
+                      clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
                         color: Theme.of(context).colorScheme.surface,
                         border: Border.all(
                           color: Theme.of(context).colorScheme.outlineVariant,
                         ),
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.08),
+                            color: Colors.black.withValues(alpha: 0.12),
                             blurRadius: 12,
                             offset: const Offset(0, 4),
                           ),
@@ -1073,7 +1083,7 @@ class _DialpadPageState extends State<DialpadPage> {
                                           subtitleParts.add(number);
                                         }
                                         return ListTile(
-                                          leading: const Icon(Icons.person_outline),
+                                          leading: ListAvatar(name: name),
                                           title: Text(name),
                                           subtitle: subtitleParts.isEmpty
                                               ? null
@@ -1147,30 +1157,34 @@ class _DialpadPageState extends State<DialpadPage> {
             ),
           if (!_isLoadingHistory && _historyError == null && _historyEntries.isEmpty)
             const Padding(
-              padding: EdgeInsets.only(top: 24),
-              child: Center(child: Text('Aucun appel dans l\'historique')),
+              padding: EdgeInsets.only(top: 48),
+              child: EmptyState(
+                icon: Icons.history_rounded,
+                title: 'Aucun appel dans l\'historique',
+              ),
             ),
           for (final entry in _historyEntries)
             Card(
-              margin: const EdgeInsets.symmetric(vertical: 4),
               child: ListTile(
-                leading: Icon(
-                  entry.directionIcon,
-                  color: entry.directionColor,
-                ),
+                leading: _HistoryAvatar(entry: entry),
                 title: Text(
                   entry.primaryDisplay,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: entry.isMissed ? CelyaColors.of(context).missed : null,
+                  ),
                 ),
                 subtitle: Text(
                   '${_formatHistoryDate(entry)} • ${entry.displayDisposition} • ${_formatBillsec(entry.billsec)}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: Text(
-                  entry.num,
-                  style: Theme.of(context).textTheme.bodySmall,
+                trailing: IconButton(
+                  icon: Icon(Icons.call, color: CelyaColors.of(context).accept),
+                  tooltip: 'Rappeler ${entry.num}',
+                  onPressed: () => _prefillDialpadFromHistory(entry.num),
                 ),
                 onTap: () => _prefillDialpadFromHistory(entry.num),
               ),
@@ -1201,7 +1215,8 @@ class _DialpadPageState extends State<DialpadPage> {
   @override
   Widget build(BuildContext context) {
     final displayName = _username ?? 'Compte';
-    final statusColor = _isRegistered ? Colors.green : Colors.red;
+    final celya = CelyaColors.of(context);
+    final statusColor = _isRegistered ? celya.success : celya.missed;
 
     final appBarTitle = switch (_selectedIndex) {
       0 => const Text('Favoris'),
@@ -1219,11 +1234,12 @@ class _DialpadPageState extends State<DialpadPage> {
             Tooltip(
               message: _isRegistered ? 'Enregistré' : 'Non enregistré',
               child: Container(
-                width: 10,
-                height: 10,
+                width: 12,
+                height: 12,
                 decoration: BoxDecoration(
                   color: statusColor,
                   shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2),
                 ),
               ),
             ),
@@ -1234,7 +1250,7 @@ class _DialpadPageState extends State<DialpadPage> {
     };
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: CelyaAppBar(
         title: appBarTitle,
         actions: [
           PopupMenuButton<_AppMenuAction>(
@@ -1298,6 +1314,15 @@ class _DialpadPageState extends State<DialpadPage> {
                       controller: _controller,
                       decoration: InputDecoration(
                         border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        hintText: 'Numéro',
+                        hintStyle: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w400,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                        ),
                         suffixIcon: value.text.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.backspace_outlined),
@@ -1308,7 +1333,7 @@ class _DialpadPageState extends State<DialpadPage> {
                       ),
                       keyboardType: TextInputType.text,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
+                      style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w500, letterSpacing: 1.5),
                     );
                   },
                 ),
@@ -1316,32 +1341,11 @@ class _DialpadPageState extends State<DialpadPage> {
                 _Dialpad(onDigit: _appendDigit, onBackspace: _backspace),
                 const SizedBox(height: 12),
                 Center(
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: _isCalling ? null : _makeCall,
-                      borderRadius: BorderRadius.circular(48),
-                      child: Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _isCalling ? Colors.grey : Colors.green,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.green.withOpacity(0.4),
-                              blurRadius: 12,
-                              spreadRadius: 2,
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          Icons.phone,
-                          size: 36,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
+                  child: RoundCallButton(
+                    icon: Icons.call,
+                    color: celya.accept,
+                    size: 76,
+                    onPressed: _isCalling ? null : _makeCall,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -1414,15 +1418,40 @@ class _MenuPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    return EmptyState(icon: icon, title: title);
+  }
+}
+
+/// Avatar de l'historique : initiales, avec un badge indiquant le sens de l'appel.
+class _HistoryAvatar extends StatelessWidget {
+  const _HistoryAvatar({required this.entry});
+
+  final _CallHistoryEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final celya = CelyaColors.of(context);
+    final badgeColor = entry.isMissed
+        ? celya.missed
+        : (entry.isIncoming ? celya.success : Theme.of(context).colorScheme.primary);
+    return SizedBox(
+      width: 48,
+      height: 48,
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          Icon(icon, size: 64),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleLarge,
+          ListAvatar(name: entry.primaryDisplay),
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(entry.directionIcon, size: 16, color: badgeColor),
+            ),
           ),
         ],
       ),
@@ -1468,20 +1497,26 @@ class _DialButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkResponse(
-      onTap: onTap,
-      radius: 32,
-      child: Container(
-        width: 72,
-        height: 72,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Theme.of(context).colorScheme.primaryContainer,
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+    final celya = CelyaColors.of(context);
+    return Material(
+      color: celya.dialKey,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: 76,
+          height: 76,
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w500,
+                color: celya.dialKeyText,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1541,6 +1576,11 @@ class _CallHistoryEntry {
     }
     return num;
   }
+
+  bool get isIncoming => sens.toLowerCase().contains('entrant');
+
+  /// Appel entrant ou sortant non abouti (affiché en rouge).
+  bool get isMissed => disposition.toUpperCase() != 'ANSWERED' && sens.trim().isNotEmpty;
 
   IconData get directionIcon {
     final s = sens.toLowerCase();

@@ -8,6 +8,8 @@ import '../log/app_logger.dart';
 import '../provisioning/provisioning_channel.dart';
 import '../provisioning/provisioning_page.dart';
 import '../provisioning/provisioning_state.dart';
+import '../theme/theme_controller.dart';
+import 'widgets/celya_widgets.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -152,34 +154,63 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Widget _progress() => const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+
   @override
   Widget build(BuildContext context) {
+    final themeController = ThemeControllerScope.of(context);
+    final error = Theme.of(context).colorScheme.error;
     return Scaffold(
-      appBar: AppBar(title: const Text('Paramètres')),
-      body: Padding(
+      appBar: const CelyaAppBar(title: Text('Paramètres')),
+      body: ListView(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            FilledButton.icon(
-              onPressed: _loadingDump ? null : _showDump,
-              icon: const Icon(Icons.receipt_long),
-              label: Text(_loadingDump ? 'Chargement...' : 'Dump provisioning'),
+        children: [
+          const SectionHeader('Apparence'),
+          Card(
+            child: SwitchListTile(
+              secondary: Icon(themeController.isDark ? Icons.dark_mode : Icons.light_mode),
+              title: const Text('Thème sombre'),
+              value: themeController.isDark,
+              onChanged: (_) => themeController.toggle(),
             ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _resetting ? null : _resetProvisioning,
-              icon: const Icon(Icons.restart_alt),
-              label: Text(_resetting ? 'Réinitialisation...' : 'Reset provisioning'),
+          ),
+          const SectionHeader('Diagnostic'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.receipt_long),
+                  title: const Text('Dump provisioning'),
+                  subtitle: const Text('Afficher la configuration reçue'),
+                  trailing: _loadingDump ? _progress() : const Icon(Icons.chevron_right),
+                  onTap: _loadingDump ? null : _showDump,
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.share),
+                  title: const Text('Exporter les logs'),
+                  subtitle: const Text('Logs de l\'application et dump provisioning'),
+                  trailing: _exportingLogs ? _progress() : const Icon(Icons.chevron_right),
+                  onTap: _exportingLogs ? null : _exportLogs,
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _exportingLogs ? null : _exportLogs,
-              icon: const Icon(Icons.share),
-              label: Text(_exportingLogs ? 'Export...' : 'Exporter les logs'),
+          ),
+          const SectionHeader('Compte'),
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.restart_alt, color: error),
+              title: Text('Reset provisioning', style: TextStyle(color: error)),
+              subtitle: const Text('Supprime la configuration du compte'),
+              trailing: _resetting ? _progress() : null,
+              onTap: _resetting ? null : _resetProvisioning,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
