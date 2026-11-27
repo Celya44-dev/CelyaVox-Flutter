@@ -1,20 +1,14 @@
-// PJSIP Build Configuration for Xcode
-// Include this in Runner project build settings
+// PJSIP 2.17 pour iOS (arm64), compilé par ios/scripts/build_pjsip_ios.sh.
+// Pour information : ces réglages sont DÉJÀ appliqués dans le projet Xcode
+// (cible Runner) ; ce fichier n'est pas inclus dans le build.
 
 PJSIP_PATH = $(SRCROOT)/Runner/PJSIP
 
-// Header search paths
-PJSIP_INCLUDE_PATH = $(PJSIP_PATH)/include
-HEADER_SEARCH_PATHS = $(PJSIP_INCLUDE_PATH) $(inherited)
+HEADER_SEARCH_PATHS = $(inherited) $(PJSIP_PATH)/include
+LIBRARY_SEARCH_PATHS = $(inherited) $(PJSIP_PATH)/lib
 
-// Library search paths
-PJSIP_LIB_PATH = $(PJSIP_PATH)/lib
-LIBRARY_SEARCH_PATHS = $(PJSIP_LIB_PATH) $(inherited)
+// Les en-têtes générés par configure (os_auto.h, m_auto.h) exigent PJ_AUTOCONF.
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) PJ_AUTOCONF=1
 
-// Link flags for all PJSIP libraries
-PJSIP_LIBS = -lpj -lpjlib-util -lpjnath -lpjmedia -lpjmedia-codec -lpjmedia-audiodev -lpjsip-core -lpjsip -lpjsip-simple -lpjsip-ua -lpjsua -lpjsua2
-
-// Framework requirements
-OTHER_LDFLAGS = $(PJSIP_LIBS) -framework AVFoundation -framework CoreAudio -framework Foundation $(inherited)
-
-// Note: CoreAudio is required for iOS audio support in PJSIP
+// Une seule bibliothèque (toutes les libs PJSIP fusionnées) + frameworks système.
+OTHER_LDFLAGS = $(inherited) -lpjproject -framework AudioToolbox -framework CFNetwork -framework CoreFoundation -framework CoreAudio -framework AVFoundation

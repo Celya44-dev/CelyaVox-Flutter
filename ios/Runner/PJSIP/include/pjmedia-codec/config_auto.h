@@ -33,13 +33,13 @@
  
 /* L16 codec */
 #ifndef PJMEDIA_HAS_L16_CODEC
-/* #undef PJMEDIA_HAS_L16_CODEC */
+#define PJMEDIA_HAS_L16_CODEC 0
 #endif
 
 
 /* GSM codec */
 #ifndef PJMEDIA_HAS_GSM_CODEC
-/* #undef PJMEDIA_HAS_GSM_CODEC */
+#define PJMEDIA_HAS_GSM_CODEC 0
 #endif
 
 /* #undef PJMEDIA_EXTERNAL_GSM_CODEC */
@@ -48,25 +48,25 @@
 
 /* Speex codec */
 #ifndef PJMEDIA_HAS_SPEEX_CODEC
-/* #undef PJMEDIA_HAS_SPEEX_CODEC */
+#define PJMEDIA_HAS_SPEEX_CODEC 0
 #endif
 
 /* #undef PJMEDIA_EXTERNAL_SPEEX_CODEC */
 
 /* iLBC codec */
 #ifndef PJMEDIA_HAS_ILBC_CODEC
-/* #undef PJMEDIA_HAS_ILBC_CODEC */
+#define PJMEDIA_HAS_ILBC_CODEC 0
 #endif
 
 
 /* G722 codec */
 #ifndef PJMEDIA_HAS_G722_CODEC
-/* #undef PJMEDIA_HAS_G722_CODEC */
+#define PJMEDIA_HAS_G722_CODEC 0
 #endif
 
 /* G7221 codec */
 #ifndef PJMEDIA_HAS_G7221_CODEC
-/* #undef PJMEDIA_HAS_G7221_CODEC */
+#define PJMEDIA_HAS_G7221_CODEC 0
 #endif
 
 /* OpenCORE AMR-NB codec */

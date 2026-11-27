@@ -27,7 +27,7 @@
  */
 
 /* Canonical OS name */
-#define PJ_OS_NAME "aarch64-apple-darwin"
+#define PJ_OS_NAME "aarch64-apple-darwin_ios"
 
 /* Legacy macros */
 /* #undef PJ_WIN64 */
@@ -236,7 +236,7 @@
 /* Has pthread_np.h ? */
 /* #undef PJ_HAS_PTHREAD_NP_H */
 /* Has pthread_setname_np() ? */
-/* #undef PJ_HAS_PTHREAD_SETNAME_NP */
+#define PJ_HAS_PTHREAD_SETNAME_NP 1
 /* Has pthread_set_name_np() ? */
 /* #undef PJ_HAS_PTHREAD_SET_NAME_NP */
 

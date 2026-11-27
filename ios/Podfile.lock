@@ -51,7 +51,6 @@ PODS:
     - nanopb/encode (= 3.30910.0)
   - nanopb/decode (3.30910.0)
   - nanopb/encode (3.30910.0)
-  - pjsip (2.9.0.2)
   - PromisesObjC (2.4.1)
   - provisioning_plugin (1.0.0):
     - Flutter
@@ -61,7 +60,6 @@ DEPENDENCIES:
   - GoogleMLKit/BarcodeScanning
   - GoogleMLKit/Vision
   - mobile_scanner (from `.symlinks/plugins/mobile_scanner/ios`)
-  - pjsip (~> 2.9.0.2)
   - provisioning_plugin (from `.symlinks/plugins/provisioning_plugin/ios`)
 
 SPEC REPOS:
@@ -76,7 +74,6 @@ SPEC REPOS:
     - MLKitCommon
     - MLKitVision
     - nanopb
-    - pjsip
     - PromisesObjC
 
 EXTERNAL SOURCES:
@@ -100,10 +97,9 @@ SPEC CHECKSUMS:
   MLKitVision: 45e79d68845a2de77e2dd4d7f07947f0ed157b0e
   mobile_scanner: af8f71879eaba2bbcb4d86c6a462c3c0e7f23036
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
-  pjsip: faa8aa0e79b341155801b87c2ea3015003d05ed9
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
   provisioning_plugin: e1ba26987518f2a907a827d4b58cf9d43fba98e1
 
-PODFILE CHECKSUM: 27c597819c3d78fc77c3db60a0066dc104008dd6
+PODFILE CHECKSUM: d9fa4f58249bbab8344b6d98f4148af9ef90d0a1
 
 COCOAPODS: 1.17.0

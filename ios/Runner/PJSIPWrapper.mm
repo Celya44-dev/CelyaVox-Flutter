@@ -16,9 +16,6 @@
 #include <pjsip_simple.h>
 #include <pjsua.h>
 
-// Forward declarations
-static pj_caching_pool cp;
-
 // Helper function to create pj_str from const char
 static pj_str_t pj_cstr(const char *str) {
     pj_str_t pjstr;
@@ -106,15 +103,24 @@ static void wrapper_on_call_media_state(pjsua_call_id call_id) {
     }
 }
 
+// Vrai si le compte a une session d'enregistrement active.
+// Compatible avec les deux PJSIP présents dans le projet :
+// - pod 2.9 (en-têtes utilisés à la compilation) : expires est un int, -1 sans session ;
+// - 2.17 : expires est unsigned, PJSIP_EXPIRES_NOT_SPECIFIED (0xFFFFFFFF) sans session.
+static int acc_has_active_registration(const pjsua_acc_info *info) {
+    long long expires = (long long)info->expires;
+    return expires > 0 && expires != 0xFFFFFFFFLL;
+}
+
 static void wrapper_on_reg_state(pjsua_acc_id acc_id) {
     pjsua_acc_info info;
     if (pjsua_acc_get_info(acc_id, &info) != PJ_SUCCESS) return;
     // Après un unregister réussi, le code est aussi 200 mais la session
-    // d'enregistrement est détruite (expires == NOT_SPECIFIED).
+    // d'enregistrement est détruite.
     int is_2xx = info.status >= 200 && info.status < 300;
-    int registered = is_2xx && info.expires != PJSIP_EXPIRES_NOT_SPECIFIED && info.expires > 0;
-    printf("[PJSIPWrapper] on_reg_state acc=%d status=%d expires=%u registered=%d\n",
-           acc_id, info.status, info.expires, registered);
+    int registered = is_2xx && acc_has_active_registration(&info);
+    printf("[PJSIPWrapper] on_reg_state acc=%d status=%d expires=%lld registered=%d\n",
+           acc_id, info.status, (long long)info.expires, registered);
     if (g_reg_state_cb) g_reg_state_cb((int)info.status, registered);
 }
 
@@ -170,23 +176,23 @@ int PJSIPInit() {
     pjsua_media_config media_cfg;
     pjsua_transport_config transport_cfg;
     pjsua_transport_id transport_id;
-    
-    // Initialize caching pool
-    pj_caching_pool_init(&cp, &pj_pool_factory_default_policy, 0);
-    
+
     // Initialize pjsua library
     status = pjsua_create();
     if (status != PJ_SUCCESS) {
         return status;
     }
-    
+
     // Default logging config
     pjsua_logging_config_default(&log_cfg);
     log_cfg.console_level = 4;
-    
-    // Default media config
+
+    // Media : serveur en G.711 uniquement -> horloge à 8 kHz (comme Android),
+    // ce qui évite tout rééchantillonnage dans le pont de conférence.
     pjsua_media_config_default(&media_cfg);
-    
+    media_cfg.clock_rate = 8000;
+    media_cfg.enable_ice = PJ_FALSE;
+
     // Default UA config
     pjsua_config_default(&ua_cfg);
     ua_cfg.max_calls = 4;
@@ -199,34 +205,31 @@ int PJSIPInit() {
     // Initialize pjsua
     status = pjsua_init(&ua_cfg, &log_cfg, &media_cfg);
     if (status != PJ_SUCCESS) {
+        printf("[PJSIPInit] Error: pjsua_init failed, status=%d\n", status);
+        pjsua_destroy();   // permet de réessayer plus tard
         return status;
     }
-    
+
+    // Transport SIP UDP (le serveur est en UDP) sur un port local libre :
+    // un port fixe 5060 peut être déjà pris, et un repli TCP ne marcherait pas.
+    pjsua_transport_config_default(&transport_cfg);
+    transport_cfg.port = 0;
+    status = pjsua_transport_create(PJSIP_TRANSPORT_UDP, &transport_cfg, &transport_id);
+    if (status != PJ_SUCCESS) {
+        printf("[PJSIPInit] Error: failed to create UDP transport, status=%d\n", status);
+        pjsua_destroy();
+        return status;
+    }
+
     // Start pjsua
     status = pjsua_start();
     if (status != PJ_SUCCESS) {
+        printf("[PJSIPInit] Error: pjsua_start failed, status=%d\n", status);
+        pjsua_destroy();
         return status;
     }
-    
-    // Create SIP transport (UDP on port 5060)
-    pjsua_transport_config_default(&transport_cfg);
-    transport_cfg.port = 5060;
-    
-    status = pjsua_transport_create(PJSIP_TRANSPORT_UDP, &transport_cfg, &transport_id);
-    if (status != PJ_SUCCESS) {
-        // Log warning but don't fail - may be port already in use, try next
-        printf("[PJSIPInit] Warning: Failed to create UDP transport, status=%d\n", status);
-        
-        // Try TCP instead
-        pjsua_transport_config_default(&transport_cfg);
-        transport_cfg.port = 5060;
-        status = pjsua_transport_create(PJSIP_TRANSPORT_TCP, &transport_cfg, &transport_id);
-        if (status != PJ_SUCCESS) {
-            printf("[PJSIPInit] Error: Failed to create TCP transport, status=%d\n", status);
-            return status;
-        }
-    }
-    
+
+    printf("[PJSIPInit] PJSIP %s started\n", pj_get_version());
     return PJ_SUCCESS;
 }
 

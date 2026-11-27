@@ -35,9 +35,9 @@ target 'Runner' do
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   
-  # PJSIP for VoIP functionality
-  pod 'pjsip', '~> 2.9.0.2'
-  
+  # PJSIP : pas de pod. PJSIP 2.17 (même version qu'Android) est compilé pour iOS
+  # dans Runner/PJSIP (lib/libpjproject.a + include), voir ios/scripts/build_pjsip_ios.sh.
+
   pod 'GoogleMLKit/BarcodeScanning'
   pod 'GoogleMLKit/Vision'
 end
