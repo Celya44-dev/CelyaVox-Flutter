@@ -429,19 +429,15 @@ class VoipEngine(
             return
         }
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val ringerMode = audioManager.ringerMode
-        if (ringerMode == AudioManager.RINGER_MODE_SILENT) {
-            return
-        }
 
         // Set audio mode for outgoing call
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        
-        // Ensure STREAM_VOICE_CALL volume is at maximum
-        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-        audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, maxVolume, 0)
 
-        if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+        // Comme le composeur natif : la tonalité de retour d'appel est un son "en communication"
+        // (écouteur / haut-parleur), joué au volume d'appel réglé sur le téléphone
+        // (STREAM_VOICE_CALL, jamais modifié) et indépendamment du mode silencieux / vibreur,
+        // qui ne concerne que les sonneries.
+        run {
             try {
                 // Generate 400 Hz ringback tone synthetically (international standard)
                 ringbackShouldPlay = true
@@ -545,19 +541,17 @@ class VoipEngine(
             return
         }
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val ringerMode = audioManager.ringerMode
-        if (ringerMode == AudioManager.RINGER_MODE_SILENT) {
+        // Réglages sonores du téléphone (silencieux / vibreur / NPD / vibrer en sonnerie).
+        val decision = RingerPolicy.decide(ctx)
+        if (!decision.playSound && !decision.vibrate) {
             return
         }
 
         // Set audio mode for incoming call (use NORMAL to allow speaker)
         audioManager.mode = AudioManager.MODE_NORMAL
-        
-        // Ensure STREAM_RING volume is at maximum
-        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_RING)
-        audioManager.setStreamVolume(AudioManager.STREAM_RING, maxVolume, 0)
 
-        if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+        // Le volume de sonnerie est celui réglé sur le téléphone (STREAM_RING) : on ne le modifie pas.
+        if (decision.playSound) {
             // Use system ringtone for incoming calls
             val uri = RingtoneManager.getActualDefaultRingtoneUri(
                 ctx,
@@ -566,10 +560,7 @@ class VoipEngine(
             val ring = RingtoneManager.getRingtone(ctx, uri)
             if (ring != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    ring.audioAttributes = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
+                    ring.audioAttributes = RingerPolicy.ringtoneAttributes
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     ring.isLooping = true
@@ -579,7 +570,7 @@ class VoipEngine(
             }
         }
 
-        if (ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+        if (decision.vibrate) {
             val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val manager = ctx.getSystemService(VibratorManager::class.java)
                 manager?.defaultVibrator

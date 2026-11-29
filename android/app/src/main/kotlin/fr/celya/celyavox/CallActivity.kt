@@ -472,24 +472,22 @@ class CallActivity : AppCompatActivity() {
         }
         isRinging = true
         val audioManager = getSystemService(AudioManager::class.java)
-        val ringerMode = audioManager.ringerMode
-        if (ringerMode == AudioManager.RINGER_MODE_SILENT) {
+        // Réglages sonores du téléphone (silencieux / vibreur / NPD / vibrer en sonnerie).
+        val decision = RingerPolicy.decide(this)
+        if (!decision.playSound && !decision.vibrate) {
             return
         }
 
         // Set audio mode for incoming call (use NORMAL to allow speaker)
         audioManager.mode = AudioManager.MODE_NORMAL
-        
-        // Ensure stream volume is at maximum
-        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_RING)
-        audioManager.setStreamVolume(AudioManager.STREAM_RING, maxVolume, 0)
-        
+
+        // Le volume de sonnerie est celui réglé sur le téléphone (STREAM_RING) :
+        // on ne le modifie pas, on joue la sonnerie avec l'usage "ringtone".
+        val ringAttrs = RingerPolicy.ringtoneAttributes
+
         // Request audio focus before playing
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
+            val attrs = ringAttrs
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attrs)
                 .setAcceptsDelayedFocusGain(false)
@@ -506,17 +504,12 @@ class CallActivity : AppCompatActivity() {
             )
         }
 
-        // Try MediaPlayer first
-        try {
+        // Mode vibreur : pas de son, uniquement la vibration ci-dessous.
+        if (decision.playSound) try {
             val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE)
-            
+
             val player = MediaPlayer()
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
+            player.setAudioAttributes(ringAttrs)
             player.setDataSource(this, uri)
             player.isLooping = true
             player.setOnErrorListener { mp, what, extra ->
@@ -534,10 +527,7 @@ class CallActivity : AppCompatActivity() {
                 val ring = RingtoneManager.getRingtone(this, uri)
                 if (ring != null) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        ring.audioAttributes = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
+                        ring.audioAttributes = ringAttrs
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         ring.isLooping = true
@@ -550,8 +540,8 @@ class CallActivity : AppCompatActivity() {
             }
         }
         
-        // Always vibrate on incoming call for better UX
-        val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        // Vibration seulement si le téléphone le demande (vibreur ou "vibrer pendant la sonnerie").
+        val vib = if (!decision.vibrate) null else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val manager = getSystemService(VibratorManager::class.java)
             manager?.defaultVibrator
         } else {

@@ -10,7 +10,6 @@ import android.net.Uri
 import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.content.Context
 import android.provider.Settings
 import android.util.Log
@@ -33,6 +32,8 @@ class MainActivity : FlutterActivity() {
     private var wasLockscreenCallSession = false
     private var backgroundLaunchRequested = false
     private var screenStateReceiverRegistered = false
+    private var roleRequestPending = false
+    private var startupPermissionsPending = false
     private val callEndedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -125,6 +126,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SELF_MANAGED_ROLE) roleRequestPending = false
         if (requestCode == REQ_SELF_MANAGED_ROLE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = getSystemService(RoleManager::class.java)
             val held = roleManager.isRoleHeld(ROLE_SELF_MANAGED_CALLS)
@@ -148,7 +150,7 @@ class MainActivity : FlutterActivity() {
         engine.initialize(this)
         requestSelfManagedRoleIfNeeded()
         requestStartupPermissionsIfNeeded()
-        requestBatteryOptimizationExemptionIfNeeded()
+        // Batterie : demandée depuis onResume, une fois les autres demandes terminées.
         notifyAcceptedCallToFlutter(intent)
     }
 
@@ -171,6 +173,15 @@ class MainActivity : FlutterActivity() {
             return
         }
         requestOverlayPermissionIfNeeded()
+        maybePromptBatteryReliability()
+    }
+
+    /** Une seule demande à la fois : la batterie passe après rôle, permissions et superposition. */
+    private fun maybePromptBatteryReliability() {
+        if (keepOverLockscreenForCall) return
+        if (roleRequestPending || startupPermissionsPending) return
+        if (isOverlayDialogVisible || !Settings.canDrawOverlays(this)) return
+        BatteryReliability.maybePrompt(this)
     }
 
     override fun onPause() {
@@ -240,6 +251,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         val intent = roleManager.createRequestRoleIntent(ROLE_SELF_MANAGED_CALLS)
+        roleRequestPending = true
         @Suppress("DEPRECATION")
         startActivityForResult(intent, REQ_SELF_MANAGED_ROLE)
     }
@@ -285,6 +297,7 @@ class MainActivity : FlutterActivity() {
         }
 
         Log.i(TAG, "Requesting startup permissions: ${missingPermissions.joinToString()}")
+        startupPermissionsPending = true
         ActivityCompat.requestPermissions(
             this,
             missingPermissions.toTypedArray(),
@@ -300,6 +313,8 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_STARTUP_PERMISSIONS) {
+            startupPermissionsPending = false
+            maybePromptBatteryReliability()
             if (grantResults.isEmpty()) {
                 Log.w(TAG, "Startup permission result empty")
                 return
@@ -459,36 +474,6 @@ class MainActivity : FlutterActivity() {
                 startActivity(intent)
             }
             .setOnDismissListener { isOverlayDialogVisible = false }
-            .show()
-    }
-
-    private fun requestBatteryOptimizationExemptionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val isIgnoringOptimizations = powerManager.isIgnoringBatteryOptimizations(packageName)
-        if (isIgnoringOptimizations) {
-            Log.i(TAG, "Already exempted from battery optimizations")
-            return
-        }
-        Log.i(TAG, "Device applying battery optimizations; requesting exemption")
-        AlertDialog.Builder(this)
-            .setTitle("Optimisation de batterie")
-            .setMessage(
-                "Pour garantir la réception rapide des appels entrants, nous devons désactiver " +
-                    "les optimisations de batterie pour CelyaVox. Veuillez autorisez ceci dans les réglages."
-            )
-            .setCancelable(true)
-            .setPositiveButton("Autoriser") { _, _ ->
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.fromParts("package", packageName, null)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                try {
-                    startActivity(intent)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to start battery optimization exemption request", e)
-                }
-            }
             .show()
     }
 
