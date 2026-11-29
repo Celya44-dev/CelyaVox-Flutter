@@ -11,6 +11,9 @@ GREEN := \033[0;32m
 YELLOW := \033[1;33m
 NC := \033[0m
 
+# --dart-define (SUPPORT_EMAIL, ...) injectés dans tous les builds
+DART_DEFINES := --dart-define-from-file=config/app_config.json
+
 help:
 	@echo "$(BLUE)CelyaVox Flutter - Commandes iOS$(NC)"
 	@echo ""
@@ -40,7 +43,7 @@ help:
 # Development - Flutter run directement sur l'appareil
 ios-run:
 	@echo "$(BLUE)Building & running on iOS device...$(NC)"
-	flutter run -v
+	flutter run -v $(DART_DEFINES)
 
 # Logs en temps réel
 ios-logs:
@@ -50,13 +53,14 @@ ios-logs:
 # Build debug complet
 ios-debug:
 	@echo "$(BLUE)Building iOS debug...$(NC)"
-	flutter build ios --debug --simulator=false
+	flutter build ios --debug --simulator=false $(DART_DEFINES)
 
 # Build release sans signature
 ios-release:
 	@echo "$(BLUE)Building iOS release...$(NC)"
-	flutter build ios --release --no-codesign
+	flutter build ios --release --no-codesign $(DART_DEFINES)
 	@echo "$(GREEN)✓ Build complete: build/ios/iphoneos/Runner.app$(NC)"
+
 
 # Build et install via ios-deploy
 ios-install:

@@ -90,7 +90,14 @@ jobs:
           pod install
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign
+        env:
+          SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
+        run: |
+          if [ -z "$SUPPORT_EMAIL" ]; then
+            echo "::warning title=SUPPORT_EMAIL manquant::Variable GitHub SUPPORT_EMAIL non définie, l'envoi des rapports par mail sera désactivé"
+          fi
+          flutter build ios --release --no-codesign \
+            --dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL"
 
       - name: Create IPA
         run: |

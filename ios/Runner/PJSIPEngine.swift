@@ -444,7 +444,10 @@ class PJSIPEngine {
 
         if callId >= 0 {
             print("[PJSIPEngine] ✓ Call initiated, call ID: \(callId)")
-            let caller = CallerParts(display: number, name: "", number: number)
+            // Flutter envoie "101@domaine" (ou "sip:101@domaine") : on n'affiche que le numéro.
+            let dialed = number.hasPrefix("sip:") ? String(number.dropFirst(4)) : number
+            let user = dialed.split(separator: "@", maxSplits: 1).first.map(String.init) ?? dialed
+            let caller = CallerParts(display: user, name: "", number: user)
             calls[Int(callId)] = CallInfo(callId: Int(callId), caller: caller, isIncoming: false)
             VoipEventBridge.shared.emit(["type": "outgoing_call", "callId": String(callId)])
             return String(callId)

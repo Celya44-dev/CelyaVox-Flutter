@@ -15,7 +15,7 @@ dependencies:
   permission_handler: ^11.3.1
   http: ^1.2.2
   path_provider: ^2.1.4
-  share_plus: ^10.0.2
+  flutter_email_sender: ^6.0.3
   provisioning_plugin:
     path: packages/provisioning_plugin
 

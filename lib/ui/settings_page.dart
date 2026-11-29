@@ -2,13 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../health/health_page.dart';
 import '../log/app_logger.dart';
 import '../provisioning/provisioning_channel.dart';
 import '../provisioning/provisioning_page.dart';
 import '../provisioning/provisioning_state.dart';
+import '../support/report_mailer.dart';
 import '../theme/theme_controller.dart';
 import 'widgets/celya_widgets.dart';
 
@@ -35,17 +35,14 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       final dump = await ProvisioningChannel.getProvisioningDump();
       final dumpFile = await _writeProvisioningDump(dump);
-      final box = context.findRenderObject() as RenderBox?;
-      final files = <XFile>[XFile(file.path)];
+      final paths = <String>[file.path];
       if (dumpFile != null) {
-        files.add(XFile(dumpFile.path));
+        paths.add(dumpFile.path);
       }
-      await Share.shareXFiles(
-        files,
-        text: 'Logs CelyaVox + Dump provisioning',
-        sharePositionOrigin: box == null
-            ? null
-            : box.localToGlobal(Offset.zero) & box.size,
+      await ReportMailer.send(
+        subject: 'CelyaVox - Logs + Dump provisioning',
+        body: 'Logs CelyaVox et dump provisioning en pièces jointes.',
+        attachmentPaths: paths,
       );
     } catch (e) {
       if (!mounted) return;
@@ -62,7 +59,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final entries = dump.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     final text = entries
-        .map((e) => '${e.key}: ${_maskIfNeeded(e.key, e.value)}')
+        .map((e) => '${e.key}: ${_maskForExport(e.key, e.value)}')
         .join('\n');
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/provisioning_dump.txt');
@@ -70,11 +67,19 @@ class _SettingsPageState extends State<SettingsPage> {
     return file;
   }
 
-  String _maskIfNeeded(String key, String value) {
-    const maskedKeys = {'api_key', 'sip_password', 'ldap_password', 'token_fcm', 'token'};
+  /// Export : le mot de passe SIP et la clé API restent en clair.
+  String _maskForExport(String key, String value) {
+    const maskedKeys = {'ldap_password', 'token_fcm', 'token'};
     if (!maskedKeys.contains(key)) return value;
     if (value.length <= 8) return '***';
     return '${value.substring(0, 4)}***${value.substring(value.length - 4)}';
+  }
+
+  /// Affichage à l'écran : le mot de passe SIP et la clé API sont masqués.
+  String _maskForDisplay(String key, String value) {
+    const hiddenKeys = {'sip_password', 'api_key'};
+    if (!hiddenKeys.contains(key) || value.isEmpty) return value;
+    return '••••••••';
   }
 
   Future<void> _showDump() async {
@@ -86,7 +91,9 @@ class _SettingsPageState extends State<SettingsPage> {
         ..sort((a, b) => a.key.compareTo(b.key));
       final text = entries.isEmpty
           ? 'Aucune donnée de provisioning.'
-          : entries.map((e) => '${e.key}: ${e.value}').join('\n');
+          : entries
+              .map((e) => '${e.key}: ${_maskForDisplay(e.key, e.value)}')
+              .join('\n');
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -203,8 +210,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 const Divider(indent: 16, endIndent: 16),
                 ListTile(
                   leading: const Icon(Icons.share),
-                  title: const Text('Exporter les logs'),
-                  subtitle: const Text('Logs de l\'application et dump provisioning'),
+                  title: const Text('Envoyer les logs'),
+                  subtitle: const Text('Par mail : logs de l\'application et dump provisioning'),
                   trailing: _exportingLogs ? _progress() : const Icon(Icons.chevron_right),
                   onTap: _exportingLogs ? null : _exportLogs,
                 ),

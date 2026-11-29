@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../log/app_logger.dart';
+import '../support/report_mailer.dart';
 import '../ui/widgets/celya_widgets.dart';
 import 'call_quality.dart';
 import 'health_model.dart';
@@ -125,7 +125,8 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
     );
   }
 
-  /// Même fonctionnement que « Exporter les logs » : fichier + feuille de partage.
+  /// Même fonctionnement que « Envoyer les logs » : fichiers envoyés par mail
+  /// à l'adresse de support fixée au build.
   Future<void> _export() async {
     final snap = _snapshot;
     if (snap == null || _exporting) return;
@@ -137,19 +138,18 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
         networkTest: _networkTest,
         calls: _calls,
       );
-      final files = <XFile>[XFile(report.path)];
+      final paths = <String>[report.path];
       try {
         final logs = await AppLogger.instance.getLogFile();
-        if (await logs.exists()) files.add(XFile(logs.path));
+        if (await logs.exists()) paths.add(logs.path);
       } catch (_) {
         // Rapport seul si les logs sont indisponibles.
       }
       if (!mounted) return;
-      final box = context.findRenderObject() as RenderBox?;
-      await Share.shareXFiles(
-        files,
-        text: 'État CelyaVox + logs',
-        sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      await ReportMailer.send(
+        subject: 'CelyaVox - État de l\'application',
+        body: 'Rapport d\'état CelyaVox et logs en pièces jointes.',
+        attachmentPaths: paths,
       );
     } catch (e) {
       if (!mounted) return;
@@ -223,7 +223,7 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.share),
-                    label: const Text('Exporter le rapport'),
+                    label: const Text('Envoyer le rapport'),
                   ),
                   const SizedBox(height: 24),
                 ],

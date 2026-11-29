@@ -246,7 +246,14 @@ jobs:
 
 
       - name: Build APK (release)
-        run: flutter build apk --release --android-skip-build-dependency-validation
+        env:
+          SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
+        run: |
+          if [ -z "$SUPPORT_EMAIL" ]; then
+            echo "::warning title=SUPPORT_EMAIL manquant::Variable GitHub SUPPORT_EMAIL non définie, l'envoi des rapports par mail sera désactivé"
+          fi
+          flutter build apk --release --android-skip-build-dependency-validation \
+            --dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL"
         working-directory: ./
 
       - name: Find and verify APK after build
