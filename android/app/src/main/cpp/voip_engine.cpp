@@ -278,6 +278,46 @@ static void on_call_media_state(pjsua_call_id call_id) {
     }
 }
 
+// Qualité d'appel (écran « État de l'application ») : statistiques RTP/RTCP lues juste
+// avant la destruction du flux audio, remontées en JSON (évènement "call_quality").
+// Unités : jitter et RTT en microsecondes ; -1 = aucune mesure disponible.
+static void on_stream_destroyed(pjsua_call_id call_id, pjmedia_stream *strm, unsigned stream_idx) {
+    (void)stream_idx;
+    if (!strm) return;
+    pjmedia_rtcp_stat stat;
+    if (pjmedia_stream_get_stat(strm, &stat) != PJ_SUCCESS) return;
+
+    char codec[32] = "";
+    pjmedia_stream_info sinfo;
+    if (pjmedia_stream_get_info(strm, &sinfo) == PJ_SUCCESS && sinfo.fmt.encoding_name.slen > 0) {
+        snprintf(codec, sizeof(codec), "%.*s",
+                 (int)sinfo.fmt.encoding_name.slen, sinfo.fmt.encoding_name.ptr);
+    }
+
+    long duration_sec = 0;
+    int incoming = 0;
+    pjsua_call_info ci;
+    if (pjsua_call_get_info(call_id, &ci) == PJ_SUCCESS) {
+        duration_sec = (long)ci.connect_duration.sec;
+        incoming = ci.role == PJSIP_ROLE_UAS ? 1 : 0;
+    }
+
+    const long jitter_us = stat.rx.jitter.n > 0 ? (long)stat.rx.jitter.mean : -1;
+    const long rtt_us = stat.rtt.n > 0 ? (long)stat.rtt.mean : -1;
+
+    char json[384];
+    snprintf(json, sizeof(json),
+             "{\"durationSec\":%ld,\"incoming\":%s,\"codec\":\"%s\","
+             "\"rxPkt\":%u,\"rxLoss\":%u,\"txPkt\":%u,\"txLoss\":%u,"
+             "\"jitterUs\":%ld,\"rttUs\":%ld}",
+             duration_sec, incoming ? "true" : "false", codec,
+             (unsigned)stat.rx.pkt, (unsigned)stat.rx.loss,
+             (unsigned)stat.tx.pkt, (unsigned)stat.tx.loss,
+             jitter_us, rtt_us);
+    LOGI("on_stream_destroyed: call=%d quality=%s", call_id, json);
+    emit_event("call_quality", json);
+}
+
 static void on_reg_state(pjsua_acc_id acc_id) {
     pjsua_acc_info info;
     if (pjsua_acc_get_info(acc_id, &info) != PJ_SUCCESS) return;
@@ -574,6 +614,7 @@ static bool ensure_endpoint() {
     ua_cfg.cb.on_call_state = &on_call_state;
     ua_cfg.cb.on_call_media_state = &on_call_media_state;
     ua_cfg.cb.on_reg_state = &on_reg_state;
+    ua_cfg.cb.on_stream_destroyed = &on_stream_destroyed;  // Qualité d'appel (RTCP)
     ua_cfg.cb.on_buddy_state = &on_buddy_state;  // Callback PJSIP natif pour présence
     ua_cfg.cb.on_buddy_dlg_event_state = &on_buddy_dlg_event_state;  // Callback for dialog-info+xml events
     ua_cfg.cb.on_call_sdp_created = &on_call_sdp_created;  // Callback to clean RTCP attributes from SDP

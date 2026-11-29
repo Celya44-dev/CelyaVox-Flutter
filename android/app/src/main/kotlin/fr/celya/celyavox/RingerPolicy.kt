@@ -45,6 +45,25 @@ object RingerPolicy {
         return decision
     }
 
+    /** Valeurs brutes pour l'écran « État de l'application ». */
+    fun describe(context: Context): Map<String, Any?> {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val decision = decide(context)
+        return mapOf(
+            "ringerMode" to when (audioManager.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> "silent"
+                AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+                else -> "normal"
+            },
+            "dndAllowsCalls" to callsAllowedByDnd(context),
+            "ringVolume" to audioManager.getStreamVolume(AudioManager.STREAM_RING),
+            "ringVolumeMax" to audioManager.getStreamMaxVolume(AudioManager.STREAM_RING),
+            "vibrateWhenRinging" to vibrateWhenRinging(context),
+            "playSound" to decision.playSound,
+            "vibrate" to decision.vibrate,
+        )
+    }
+
     /** Option système "Vibrer pendant la sonnerie" (mode sonnerie normal). */
     private fun vibrateWhenRinging(context: Context): Boolean {
         return try {

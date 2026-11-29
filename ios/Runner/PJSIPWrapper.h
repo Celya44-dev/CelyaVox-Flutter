@@ -40,6 +40,11 @@ void PJSIPSetCallbacks(PJSIPRegStateCallback reg_cb,
                        PJSIPIncomingCallCallback incoming_cb,
                        PJSIPCallStateCallback call_state_cb);
 
+// Qualité d'appel : JSON des statistiques RTP/RTCP, émis juste avant la destruction du flux
+// audio (thread PJSIP ; la chaîne n'est valide que pendant l'appel du callback).
+typedef void (*PJSIPCallQualityCallback)(const char *json);
+void PJSIPSetCallQualityCallback(PJSIPCallQualityCallback cb);
+
 // Nombre d'appels en cours (y compris en sonnerie / en établissement)
 int PJSIPGetActiveCallCount(void);
 

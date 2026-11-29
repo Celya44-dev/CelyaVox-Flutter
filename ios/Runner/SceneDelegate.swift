@@ -1,12 +1,16 @@
 import Flutter
 import UIKit
 import AVFoundation
+import UserNotifications
+import Network
 
 class SceneDelegate: FlutterSceneDelegate {
   // Store handler and channel to prevent garbage collection
   private var voipHandler: VoipChannelHandler?
   private var voipChannel: FlutterMethodChannel?
   private var voipEventSink: FlutterEventSink?
+  private var healthChannel: FlutterMethodChannel?
+  private let healthHandler = HealthChannelHandler()
 
   override func scene(
     _ scene: UIScene,
@@ -53,6 +57,13 @@ class SceneDelegate: FlutterSceneDelegate {
     }
     
     print("[SceneDelegate.registerVoipChannel] ✅ VoIP channel 'voip_engine' registered successfully")
+
+    // Écran « État de l'application » (valeurs brutes, rien n'est envoyé au serveur).
+    let health = FlutterMethodChannel(name: "celyavox/health", binaryMessenger: controller.binaryMessenger)
+    health.setMethodCallHandler { [weak self] call, result in
+      self?.healthHandler.handle(call, result: result)
+    }
+    self.healthChannel = health
   }
 
   private func registerVoipEventChannel() {
@@ -232,5 +243,133 @@ class CameraPermissionHandler: NSObject, FlutterStreamHandler {
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
     self.eventSink = nil
     return nil
+  }
+}
+
+// MARK: - Health Channel Handler ("celyavox/health")
+/// Valeurs brutes pour l'écran « État de l'application ». Les règles vert/orange/rouge
+/// sont appliquées côté Flutter. Rien n'est envoyé au serveur.
+final class HealthChannelHandler {
+  private let monitorQueue = DispatchQueue(label: "fr.celya.celyavox.health")
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "getHealthSnapshot":
+      snapshot(result: result)
+    case "getCallQualityHistory":
+      result(CallQualityStore.list())
+    case "forceRegister":
+      result(PJSIPEngine.shared.forceRegister())
+    case "openHealthSetting":
+      let action = (call.arguments as? [String: Any])?["action"] as? String ?? ""
+      openSetting(action: action, result: result)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func snapshot(result: @escaping FlutterResult) {
+    let group = DispatchGroup()
+    var notifications = "unknown"
+    var network: [String: Any] = ["transport": "unknown"]
+
+    group.enter()
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .authorized: notifications = "authorized"
+      case .denied: notifications = "denied"
+      case .notDetermined: notifications = "not_determined"
+      case .provisional: notifications = "provisional"
+      case .ephemeral: notifications = "ephemeral"
+      @unknown default: notifications = "unknown"
+      }
+      group.leave()
+    }
+
+    group.enter()
+    let monitor = NWPathMonitor()
+    var answered = false
+    monitor.pathUpdateHandler = { path in
+      // Seul le premier état nous intéresse (appelé sur monitorQueue, série).
+      guard !answered else { return }
+      answered = true
+      let transport: String
+      if path.status != .satisfied {
+        transport = "none"
+      } else if path.usesInterfaceType(.wifi) {
+        transport = "wifi"
+      } else if path.usesInterfaceType(.cellular) {
+        transport = "cellular"
+      } else if path.usesInterfaceType(.wiredEthernet) {
+        transport = "ethernet"
+      } else {
+        transport = "other"
+      }
+      network = [
+        "transport": transport,
+        "validated": path.status == .satisfied,
+        "vpn": path.usesInterfaceType(.other),
+        "dataSaver": path.isConstrained,
+        "expensive": path.isExpensive,
+      ]
+      monitor.cancel()
+      group.leave()
+    }
+    monitor.start(queue: monitorQueue)
+
+    group.notify(queue: .main) {
+      let info = Bundle.main.infoDictionary ?? [:]
+      let token = UserDefaults.standard.string(forKey: AppDelegate.voipTokenKey) ?? ""
+      let mic: String
+      switch AVAudioSession.sharedInstance().recordPermission {
+      case .granted: mic = "granted"
+      case .denied: mic = "denied"
+      case .undetermined: mic = "undetermined"
+      @unknown default: mic = "unknown"
+      }
+      result([
+        "platform": "ios",
+        "device": [
+          "manufacturer": "Apple",
+          "model": HealthChannelHandler.machineName(),
+          "osVersion": UIDevice.current.systemVersion,
+          "appVersion": info["CFBundleShortVersionString"] as? String ?? "",
+          "appBuild": info["CFBundleVersion"] as? String ?? "",
+        ],
+        "reception": [
+          "pushTokenPresent": !token.isEmpty,
+          "notificationStatus": notifications,
+        ],
+        "audio": [
+          "micStatus": mic,
+        ],
+        "network": network,
+      ])
+    }
+  }
+
+  private func openSetting(action: String, result: @escaping FlutterResult) {
+    var urlString = UIApplication.openSettingsURLString
+    if action == "notifications", #available(iOS 16.0, *) {
+      urlString = UIApplication.openNotificationSettingsURLString
+    }
+    guard let url = URL(string: urlString) else {
+      result(false)
+      return
+    }
+    UIApplication.shared.open(url, options: [:]) { ok in
+      result(ok)
+    }
+  }
+
+  /// Identifiant du modèle (ex. "iPhone15,2").
+  static func machineName() -> String {
+    var systemInfo = utsname()
+    uname(&systemInfo)
+    let mirror = Mirror(reflecting: systemInfo.machine)
+    return mirror.children.reduce("") { acc, element in
+      guard let value = element.value as? Int8, value != 0 else { return acc }
+      return acc + String(UnicodeScalar(UInt8(value)))
+    }
   }
 }

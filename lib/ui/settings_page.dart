@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../health/health_page.dart';
 import '../log/app_logger.dart';
 import '../provisioning/provisioning_channel.dart';
 import '../provisioning/provisioning_page.dart';
@@ -182,6 +183,16 @@ class _SettingsPageState extends State<SettingsPage> {
           Card(
             child: Column(
               children: [
+                ListTile(
+                  leading: const Icon(Icons.monitor_heart_outlined),
+                  title: const Text('État de l\'application'),
+                  subtitle: const Text('Permissions, push, compte SIP et réseau'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const HealthPage()),
+                  ),
+                ),
+                const Divider(indent: 16, endIndent: 16),
                 ListTile(
                   leading: const Icon(Icons.receipt_long),
                   title: const Text('Dump provisioning'),

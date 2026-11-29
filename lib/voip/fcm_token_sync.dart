@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/celyavox_api.dart';
+import '../health/health_store.dart';
 import '../provisioning/provisioning_channel.dart';
 import '../log/app_logger.dart';
 import 'fcm_token_manager.dart';
@@ -106,6 +107,7 @@ class FcmTokenSync {
 
     if (response.isOk) {
       await AppLogger.instance.log('FCM sync OK');
+      await HealthStore.instance.recordTokenSent(token);
     } else {
       await AppLogger.instance.log('FCM sync ERROR: ${response.message}');
     }

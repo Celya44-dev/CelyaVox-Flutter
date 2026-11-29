@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
+import 'health/health_store.dart';
 import 'provisioning/provisioning_page.dart';
 import 'provisioning/provisioning_state.dart';
 import 'theme/app_theme.dart';
@@ -49,6 +50,9 @@ Future<void> main() async {
 Future<void> _initFcm() async {
   await FcmTokenManager.instance.init(voipEngine);
   print('[MAIN] FcmTokenManager initialized');
+
+  // Mémorise les résultats de REGISTER pour l'écran « État de l'application ».
+  HealthStore.instance.init();
 
   await FcmTokenSync.instance.init(voipEngine);
   print('[MAIN] FcmTokenSync initialized');

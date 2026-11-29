@@ -53,6 +53,13 @@ object BatteryReliability {
         return am.isBackgroundRestricted
     }
 
+    /** Marque concernée par une étape fabricant (ex. "XIAOMI"), ou null. */
+    fun oemName(): String? = detectOem()?.name
+
+    /** L'utilisateur a ouvert l'écran du fabricant depuis la demande guidée. */
+    fun isOemStepDone(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_OEM_DONE, false)
+
     private fun detectOem(): Oem? {
         val names = listOf(Build.MANUFACTURER, Build.BRAND).map { it.orEmpty().lowercase() }
         fun any(vararg keys: String) = names.any { n -> keys.any { n.contains(it) } }
@@ -152,7 +159,7 @@ object BatteryReliability {
 
     // ------------------------------------------------------ ouverture écrans
 
-    private fun requestStandardExemption(activity: Activity) {
+    fun requestStandardExemption(activity: Activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
             .setData(Uri.fromParts("package", activity.packageName, null))
@@ -165,7 +172,19 @@ object BatteryReliability {
         if (!tryStart(activity, oemIntents(activity, oem))) openAppDetails(activity)
     }
 
-    private fun openAppDetails(activity: Activity) {
+    /** Écran du fabricant (ou fiche de l'app si la marque n'en a pas) ; marque l'étape faite. */
+    fun openOemSettings(activity: Activity) {
+        val oem = detectOem()
+        if (oem == null) {
+            openAppDetails(activity)
+            return
+        }
+        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_OEM_DONE, true).apply()
+        openOemSettings(activity, oem)
+    }
+
+    fun openAppDetails(activity: Activity) {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             .setData(Uri.fromParts("package", activity.packageName, null))
         tryStart(activity, listOf(intent))

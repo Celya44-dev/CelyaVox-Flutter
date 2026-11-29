@@ -122,6 +122,16 @@ class PJSIPEngine {
             }
         )
 
+        // Qualité d'appel (écran « État de l'application ») : stockée côté natif pour
+        // couvrir aussi les appels reçus par push quand Flutter n'est pas lancé.
+        PJSIPSetCallQualityCallback { jsonPtr in
+            guard let jsonPtr = jsonPtr else { return }
+            let json = String(cString: jsonPtr)
+            DispatchQueue.main.async {
+                CallQualityStore.add(json: json)
+            }
+        }
+
         // Filet de sécurité natif : ne dépend pas de l'aller-retour vers Flutter,
         // qui peut ne pas aboutir avant la suspension de l'app.
         NotificationCenter.default.addObserver(
@@ -203,6 +213,30 @@ class PJSIPEngine {
         print("[PJSIPEngine] ✓ REGISTER sent")
         isRegistered = true
         lastRegisteredDomain = currentAccount
+        return true
+    }
+
+    /// Test réseau de l'écran « État de l'application » : envoie un vrai REGISTER, même si
+    /// le compte est déjà enregistré (register() l'ignorerait). Le wrapper réutilise le
+    /// compte existant (pjsua_acc_set_registration). Le résultat arrive par handleRegState.
+    func forceRegister() -> Bool {
+        let provisioning = ProvisioningManagerStub.shared
+        guard let username = provisioning.getUsername(),
+              let password = provisioning.getPassword(),
+              let domain = provisioning.getDomain() else {
+            print("[PJSIPEngine] forceRegister skipped: missing provisioning data")
+            return false
+        }
+        if !isInitialized {
+            let _ = initializeEngine()
+        }
+        let status = PJSIPRegisterAccount(username, password, domain, "")
+        guard status == 0 else {
+            print("[PJSIPEngine] ❌ forceRegister failed: \(status)")
+            return false
+        }
+        isRegistered = true
+        lastRegisteredDomain = "\(username)@\(domain)"
         return true
     }
 
@@ -865,5 +899,40 @@ enum CallerNumbers {
         if da.isEmpty || db.isEmpty { return acceptIfUnknown }
         if da == db { return true }
         return da.count >= 9 && db.count >= 9 && da.suffix(9) == db.suffix(9)
+    }
+}
+
+// MARK: - Call Quality Store
+/// Résumés de qualité des 10 derniers appels (écran « État de l'application »).
+/// Stockés uniquement sur le téléphone (UserDefaults), jamais envoyés au serveur.
+enum CallQualityStore {
+    private static let key = "celyavox_call_quality_history"
+    private static let maxCalls = 10
+    /// En dessous, RTCP n'a pas le temps de produire des statistiques fiables.
+    private static let minDurationSec = 10
+
+    /// json : objet produit par wrapper_on_stream_destroyed (PJSIPWrapper.mm).
+    static func add(json: String) {
+        guard let data = json.data(using: .utf8),
+              var entry = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            print("[CallQualityStore] Invalid quality JSON: \(json)")
+            return
+        }
+        let duration = (entry["durationSec"] as? NSNumber)?.intValue ?? 0
+        guard duration >= minDurationSec else {
+            print("[CallQualityStore] Call too short for quality stats; ignored")
+            return
+        }
+        entry["endedAt"] = Int(Date().timeIntervalSince1970 * 1000)
+        guard let out = try? JSONSerialization.data(withJSONObject: entry),
+              let line = String(data: out, encoding: .utf8) else { return }
+        var history = UserDefaults.standard.stringArray(forKey: key) ?? []
+        history.insert(line, at: 0)
+        UserDefaults.standard.set(Array(history.prefix(maxCalls)), forKey: key)
+    }
+
+    /// Du plus récent au plus ancien, en JSON (lu par Flutter).
+    static func list() -> [String] {
+        return UserDefaults.standard.stringArray(forKey: key) ?? []
     }
 }

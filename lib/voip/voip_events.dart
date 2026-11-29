@@ -184,6 +184,9 @@ class VoipEvents {
   /// passer entre-temps sans qu'elle l'écoute.
   static bool isCallActive(String callId) => _activeCallIds.contains(callId);
 
+  /// Au moins un appel non terminé (le test réseau est refusé pendant un appel).
+  static bool get hasActiveCall => _activeCallIds.isNotEmpty;
+
   /// Derniers call_connected des appels en cours. Au décroché depuis l'écran natif
   /// (app lancée à froid), le natif rejoue call_connected dès le PREMIER abonné au
   /// flux, qui n'est pas forcément l'écran clavier : il le récupère ici à sa création.

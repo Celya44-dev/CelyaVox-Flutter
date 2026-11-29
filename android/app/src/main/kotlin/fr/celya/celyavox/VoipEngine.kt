@@ -750,6 +750,10 @@ class VoipEngine(
                 VoipConnectionService.markCallEnded(callId)
                 callEnded(callId, reason)
             }
+            "call_quality" -> {
+                // Stocké côté natif : couvre aussi les appels reçus par push sans Flutter.
+                appContext?.let { CallQualityStore.add(it, message) }
+            }
             "presence_updated" -> {
                 // Message format: "contact:status" (contact is already provided by native code)
                 Log.i(TAG, ">>> presence_updated event: message=$message")

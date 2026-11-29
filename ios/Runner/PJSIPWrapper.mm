@@ -38,6 +38,51 @@ void PJSIPSetCallbacks(PJSIPRegStateCallback reg_cb,
     g_call_state_cb = call_state_cb;
 }
 
+static PJSIPCallQualityCallback g_call_quality_cb = NULL;
+
+void PJSIPSetCallQualityCallback(PJSIPCallQualityCallback cb) {
+    g_call_quality_cb = cb;
+}
+
+// Qualité d'appel (écran « État de l'application »), même JSON que sur Android.
+// Unités : jitter et RTT en microsecondes ; -1 = aucune mesure disponible.
+static void wrapper_on_stream_destroyed(pjsua_call_id call_id, pjmedia_stream *strm, unsigned stream_idx) {
+    PJ_UNUSED_ARG(stream_idx);
+    if (!strm || !g_call_quality_cb) return;
+    pjmedia_rtcp_stat stat;
+    if (pjmedia_stream_get_stat(strm, &stat) != PJ_SUCCESS) return;
+
+    char codec[32] = "";
+    pjmedia_stream_info sinfo;
+    if (pjmedia_stream_get_info(strm, &sinfo) == PJ_SUCCESS && sinfo.fmt.encoding_name.slen > 0) {
+        snprintf(codec, sizeof(codec), "%.*s",
+                 (int)sinfo.fmt.encoding_name.slen, sinfo.fmt.encoding_name.ptr);
+    }
+
+    long duration_sec = 0;
+    int incoming = 0;
+    pjsua_call_info ci;
+    if (pjsua_call_get_info(call_id, &ci) == PJ_SUCCESS) {
+        duration_sec = (long)ci.connect_duration.sec;
+        incoming = ci.role == PJSIP_ROLE_UAS ? 1 : 0;
+    }
+
+    long jitter_us = stat.rx.jitter.n > 0 ? (long)stat.rx.jitter.mean : -1;
+    long rtt_us = stat.rtt.n > 0 ? (long)stat.rtt.mean : -1;
+
+    char json[384];
+    snprintf(json, sizeof(json),
+             "{\"durationSec\":%ld,\"incoming\":%s,\"codec\":\"%s\","
+             "\"rxPkt\":%u,\"rxLoss\":%u,\"txPkt\":%u,\"txLoss\":%u,"
+             "\"jitterUs\":%ld,\"rttUs\":%ld}",
+             duration_sec, incoming ? "true" : "false", codec,
+             (unsigned)stat.rx.pkt, (unsigned)stat.rx.loss,
+             (unsigned)stat.tx.pkt, (unsigned)stat.tx.loss,
+             jitter_us, rtt_us);
+    printf("[PJSIPWrapper] on_stream_destroyed call=%d quality=%s\n", call_id, json);
+    g_call_quality_cb(json);
+}
+
 static void wrapper_on_incoming_call(pjsua_acc_id acc_id, pjsua_call_id call_id, pjsip_rx_data *rdata) {
     PJ_UNUSED_ARG(acc_id);
 
@@ -201,6 +246,7 @@ int PJSIPInit() {
     ua_cfg.cb.on_call_state = &wrapper_on_call_state;
     ua_cfg.cb.on_incoming_call = &wrapper_on_incoming_call;
     ua_cfg.cb.on_call_media_state = &wrapper_on_call_media_state;
+    ua_cfg.cb.on_stream_destroyed = &wrapper_on_stream_destroyed;  // Qualité d'appel (RTCP)
 
     // Initialize pjsua
     status = pjsua_init(&ua_cfg, &log_cfg, &media_cfg);

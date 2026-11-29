@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private var voipEngine: VoipEngine? = null
     private var methodChannel: VoipMethodChannel? = null
     private var provisioningChannel: ProvisioningMethodChannel? = null
+    private var healthChannel: HealthMethodChannel? = null
     private var isOverlayDialogVisible = false
     private var keepOverLockscreenForCall = false
     private var wasLockscreenCallSession = false
@@ -147,6 +148,7 @@ class MainActivity : FlutterActivity() {
         voipEngine = engine
         methodChannel = VoipMethodChannel(this, flutterEngine.dartExecutor.binaryMessenger, engine)
         provisioningChannel = ProvisioningMethodChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        healthChannel = HealthMethodChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         engine.initialize(this)
         requestSelfManagedRoleIfNeeded()
         requestStartupPermissionsIfNeeded()
@@ -213,6 +215,7 @@ class MainActivity : FlutterActivity() {
         unregisterReceiver(minimizeAppReceiver)
         unregisterScreenStateReceiver()
         provisioningChannel?.dispose()
+        healthChannel?.dispose()
         methodChannel?.dispose()
         voipEngine?.dispose()
         super.onDestroy()
