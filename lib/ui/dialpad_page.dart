@@ -1498,22 +1498,28 @@ class _DialButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final celya = CelyaColors.of(context);
-    return Material(
-      color: celya.dialKey,
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(
-          width: 76,
-          height: 76,
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w500,
-                color: celya.dialKeyText,
+    // Chiffre pris à l'appui (pointer down), comme un clavier téléphone : avec onTap,
+    // une frappe rapide (léger glissé, doigt suivant posé avant le relâchement)
+    // annulait le tap alors que la touche s'était déjà colorée.
+    return Listener(
+      onPointerDown: (_) => onTap(),
+      child: Material(
+        color: celya.dialKey,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () {}, // effet visuel uniquement
+          child: SizedBox(
+            width: 76,
+            height: 76,
+            child: Center(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w500,
+                  color: celya.dialKeyText,
+                ),
               ),
             ),
           ),

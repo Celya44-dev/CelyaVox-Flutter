@@ -420,16 +420,20 @@ class _DtmfPad extends StatelessWidget {
           physics: const NeverScrollableScrollPhysics(),
           children: [
             for (final digit in digits)
-              Material(
-                color: Colors.white.withValues(alpha: 0.14),
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: () => onDigit(digit),
-                  child: Center(
-                    child: Text(
-                      digit,
-                      style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w500),
+              // DTMF envoyé à l'appui : un onTap se perd en frappe rapide.
+              Listener(
+                onPointerDown: (_) => onDigit(digit),
+                child: Material(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () {}, // effet visuel uniquement
+                    child: Center(
+                      child: Text(
+                        digit,
+                        style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w500),
+                      ),
                     ),
                   ),
                 ),
