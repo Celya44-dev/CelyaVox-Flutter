@@ -1,23 +1,39 @@
 name: iOS Build
 
+# - PR / push de branche : build de vérification, non signé (job "build").
+# - Tag v* ou lancement manuel : build signé App Store + envoi TestFlight (job "release").
+#
+# Secrets requis pour "release" (Settings → Secrets and variables → Actions) :
+#   IOS_DIST_CERT_P12_BASE64      certificat "Apple Distribution" exporté en .p12, en base64
+#   IOS_DIST_CERT_PASSWORD        mot de passe du .p12
+#   IOS_PROVISION_PROFILE_BASE64  profil "App Store" de fr.celya.celyavoxFlutter (.mobileprovision), en base64
+#   APPSTORE_API_KEY_ID           App Store Connect → Utilisateurs et accès → Intégrations → clé API
+#   APPSTORE_API_ISSUER_ID        "Issuer ID" affiché sur la même page
+#   APPSTORE_API_KEY_P8_BASE64    fichier AuthKey_XXXX.p8 en base64
+# Variables :
+#   SUPPORT_EMAIL                 adresse des rapports (sinon config/app_config.json)
+#   IOS_BUILD_NUMBER_OFFSET       optionnel, ajouté au numéro de run pour le n° de build
+
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: Envoyer le build sur TestFlight
+        type: boolean
+        default: true
 
 jobs:
   build:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))
     runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
 
       - name: Install Flutter
         uses: subosito/flutter-action@v2
@@ -28,19 +44,6 @@ jobs:
       - name: Resolve Flutter version
         id: flutter-version
         run: echo "version=$(flutter --version --machine | jq -r '.flutterVersion')" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Flutter SDK
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.flutter
-            ~/.cache/flutter
-          key: flutter-sdk-${{ runner.os }}-${{ steps.flutter-version.outputs.version }}
-          restore-keys: |
-            flutter-sdk-${{ runner.os }}-
-
-      - name: Flutter doctor
-        run: flutter doctor -v
 
       - name: Cache pub
         uses: actions/cache@v4
@@ -62,55 +65,216 @@ jobs:
             pods-${{ runner.os }}-${{ steps.flutter-version.outputs.version }}-
             pods-${{ runner.os }}-
 
-      - name: Clean generated iOS files
-        run: |
-          rm -f ios/Flutter/Generated.xcconfig
-          rm -f ios/Flutter/Flutter.podspec
-
       - name: Flutter pub get
-        run: flutter pub get
-
-      - name: Ensure iOS project files
         run: |
-          if [ ! -d ios/Runner.xcodeproj ]; then
-            echo "Missing ios/Runner.xcodeproj. Generating iOS project files with flutter create."
-            flutter create . --platforms=ios
-          fi
-
-      - name: Ensure Podfile exists
-        run: |
-          if [ ! -f ios/Podfile ]; then
-            echo "Missing ios/Podfile. Run flutter pub get and ensure the Podfile is committed."
-            exit 1
-          fi
+          rm -f ios/Flutter/Generated.xcconfig ios/Flutter/Flutter.podspec
+          flutter pub get
 
       - name: Pod install
-        run: |
-          cd ios
-          pod install
+        run: cd ios && pod install
 
       - name: Build iOS (no codesign)
         env:
           SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
         run: |
-          if [ -z "$SUPPORT_EMAIL" ]; then
-            echo "::warning title=SUPPORT_EMAIL manquant::Variable GitHub SUPPORT_EMAIL non définie, l'envoi des rapports par mail sera désactivé"
-          fi
           flutter build ios --release --no-codesign \
             --dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL"
 
-      - name: Create IPA
-        run: |
-          cd build/ios/iphoneos
-          mkdir -p Payload
-          mv Runner.app Payload/
-          zip -r -q ../../../app.ipa Payload/
-          cd ../../..
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    env:
+      BUNDLE_ID: fr.celya.celyavoxFlutter
+      IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+      IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+      IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+      APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+      APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+      APPSTORE_API_KEY_P8_BASE64: ${{ secrets.APPSTORE_API_KEY_P8_BASE64 }}
+      UPLOAD_TESTFLIGHT: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_testflight }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Upload artifacts
+      - name: Check signing secrets
+        run: |
+          missing=0
+          for v in IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD IOS_PROVISION_PROFILE_BASE64; do
+            if [ -z "${!v}" ]; then echo "::error title=Secret manquant::$v"; missing=1; fi
+          done
+          if [ "$UPLOAD_TESTFLIGHT" = "true" ]; then
+            for v in APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID APPSTORE_API_KEY_P8_BASE64; do
+              if [ -z "${!v}" ]; then echo "::error title=Secret manquant::$v"; missing=1; fi
+            done
+          fi
+          exit $missing
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve Flutter version
+        id: flutter-version
+        run: echo "version=$(flutter --version --machine | jq -r '.flutterVersion')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pub
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ steps.flutter-version.outputs.version }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ steps.flutter-version.outputs.version }}-
+            pub-${{ runner.os }}-
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ steps.flutter-version.outputs.version }}-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            pods-${{ runner.os }}-${{ steps.flutter-version.outputs.version }}-
+            pods-${{ runner.os }}-
+
+      - name: Flutter pub get
+        run: |
+          rm -f ios/Flutter/Generated.xcconfig ios/Flutter/Flutter.podspec
+          flutter pub get
+
+      - name: Pod install
+        run: cd ios && pod install
+
+      - name: Install certificate and provisioning profile
+        run: |
+          CERT_PATH="$RUNNER_TEMP/dist.p12"
+          PP_PATH="$RUNNER_TEMP/profile.mobileprovision"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+
+          echo -n "$IOS_DIST_CERT_P12_BASE64" | base64 --decode -o "$CERT_PATH"
+          echo -n "$IOS_PROVISION_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
+
+          # Trousseau temporaire dédié à la signature
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" > /dev/null
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          # Infos du profil
+          security cms -D -i "$PP_PATH" > "$RUNNER_TEMP/profile.plist"
+          PB=/usr/libexec/PlistBuddy
+          PP_UUID=$($PB -c "Print UUID" "$RUNNER_TEMP/profile.plist")
+          PP_NAME=$($PB -c "Print Name" "$RUNNER_TEMP/profile.plist")
+          TEAM_ID=$($PB -c "Print TeamIdentifier:0" "$RUNNER_TEMP/profile.plist")
+          APP_ID=$($PB -c "Print Entitlements:application-identifier" "$RUNNER_TEMP/profile.plist")
+          APS_ENV=$($PB -c "Print Entitlements:aps-environment" "$RUNNER_TEMP/profile.plist" 2>/dev/null || true)
+
+          if [ "$APP_ID" != "$TEAM_ID.$BUNDLE_ID" ]; then
+            echo "::error title=Profil incorrect::Le profil est pour $APP_ID, attendu $TEAM_ID.$BUNDLE_ID"
+            exit 1
+          fi
+          if [ "$APS_ENV" != "production" ]; then
+            echo "::error title=Profil sans push::Le profil n'a pas aps-environment=production (Push Notifications non activé sur l'App ID ?)"
+            exit 1
+          fi
+
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" \
+                     "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$PP_PATH" "$dir/$PP_UUID.mobileprovision"
+          done
+
+          echo "Profil : $PP_NAME ($PP_UUID), équipe $TEAM_ID"
+          echo "PP_NAME=$PP_NAME" >> "$GITHUB_ENV"
+          echo "TEAM_ID=$TEAM_ID" >> "$GITHUB_ENV"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+      - name: Configure manual signing
+        run: |
+          # Signature manuelle pour la cible Runner uniquement (les Pods n'utilisent pas ce xcconfig).
+          # Le projet garde la signature automatique pour les builds locaux dans Xcode.
+          cat >> ios/Flutter/Release.xcconfig <<EOF
+
+          // --- Ajouté par la CI ---
+          CODE_SIGN_STYLE = Manual
+          DEVELOPMENT_TEAM = $TEAM_ID
+          CODE_SIGN_IDENTITY = Apple Distribution
+          CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER = $PP_NAME
+          EOF
+
+          # Push : environnement de production pour un build App Store
+          plutil -replace aps-environment -string production ios/Runner/Runner.entitlements
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>export</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>$TEAM_ID</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>$BUNDLE_ID</key>
+              <string>$PP_NAME</string>
+            </dict>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Build signed IPA
+        env:
+          SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
+          BUILD_OFFSET: ${{ vars.IOS_BUILD_NUMBER_OFFSET }}
+        run: |
+          BUILD_NUMBER=$(( ${{ github.run_number }} + ${BUILD_OFFSET:-0} ))
+          echo "Numéro de build : $BUILD_NUMBER"
+          flutter build ipa --release \
+            --build-number="$BUILD_NUMBER" \
+            --export-options-plist="$RUNNER_TEMP/ExportOptions.plist" \
+            --dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL"
+          IPA=$(ls build/ios/ipa/*.ipa | head -1)
+          if [ -z "$IPA" ]; then
+            echo "::error title=IPA manquant::Aucun .ipa dans build/ios/ipa"
+            exit 1
+          fi
+          echo "IPA_PATH=$IPA" >> "$GITHUB_ENV"
+
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ios-build
+          name: ios-ipa-${{ github.run_number }}
           path: |
-            build/ios/iphoneos/Runner.app
-            app.ipa
+            build/ios/ipa/*.ipa
+            build/ios/archive/Runner.xcarchive/dSYMs
+
+      - name: Upload to TestFlight
+        if: env.UPLOAD_TESTFLIGHT == 'true'
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo -n "$APPSTORE_API_KEY_P8_BASE64" | base64 --decode \
+            -o ~/.appstoreconnect/private_keys/AuthKey_$APPSTORE_API_KEY_ID.p8
+          xcrun altool --upload-app --type ios \
+            --file "$IPA_PATH" \
+            --apiKey "$APPSTORE_API_KEY_ID" \
+            --apiIssuer "$APPSTORE_API_ISSUER_ID"
+
+      - name: Cleanup signing material
+        if: always()
+        run: |
+          if [ -n "$KEYCHAIN_PATH" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
+          rm -f "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist"
+          rm -rf ~/.appstoreconnect/private_keys
