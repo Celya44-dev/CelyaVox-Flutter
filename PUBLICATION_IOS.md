@@ -89,7 +89,8 @@ Seuls les iPhone enregistrés ici pourront installer le `.ipa` Ad Hoc (100 iPhon
    xcrun devicectl list devices
    ```
    Colonne *Identifier* (ex. `00008120-00144D360222201E`). Il est aussi visible dans Xcode → **Window** → **Devices and Simulators**.
-2. Sur le site : menu **Devices** → **+**.
+2. Sur developer.apple.com → **Certificates, IDs & Profiles** (Certificats, identifiants et profils) → menu de gauche **Devices** (Appareils) → **+**.
+   Lien direct : <https://developer.apple.com/account/resources/devices/list>. Si le menu ou le bouton **+** n'apparaît pas, vérifie l'équipe sélectionnée en haut à droite et ton rôle (Admin ou Account Holder requis).
 3. **Platform** : iOS. **Device Name** : ex. `iPhone JP`. **Device ID (UDID)** : colle l'UDID → **Continue** → **Register**.
 
 > Un iPhone branché à Xcode en signature automatique est souvent déjà enregistré : vérifie d'abord la liste.

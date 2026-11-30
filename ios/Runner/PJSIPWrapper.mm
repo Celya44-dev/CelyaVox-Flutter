@@ -4,6 +4,7 @@
 //
 //  Objective-C++ wrapper for PJSIP C/C++ API
 
+#import <Foundation/Foundation.h>
 #import "PJSIPWrapper.h"
 
 // C headers for PJSIP
@@ -15,6 +16,16 @@
 #include <pjsip_ua.h>
 #include <pjsip_simple.h>
 #include <pjsua.h>
+
+// Réglages d'appel : audio seul. PJSIP 2.17 ajoute par défaut un flux texte (m=text, T.140)
+// qui gonfle le SDP : l'INVITE authentifié dépassait 1 400 octets, était fragmenté en UDP
+// et n'arrivait jamais au serveur (le 401 restait sans suite).
+static void audio_only_setting(pjsua_call_setting *opt) {
+    pjsua_call_setting_default(opt);
+    opt->aud_cnt = 1;
+    opt->vid_cnt = 0;
+    opt->txt_cnt = 0;
+}
 
 // Helper function to create pj_str from const char
 static pj_str_t pj_cstr(const char *str) {
@@ -127,7 +138,9 @@ static void wrapper_on_incoming_call(pjsua_acc_id acc_id, pjsua_call_id call_id,
     printf("[PJSIPWrapper] Incoming call %d from %s (Call-ID %s, X-Push-Call-Id %s)\n",
            call_id, remote_info, sip_call_id, push_call_id[0] ? push_call_id : "(absent)");
 
-    pj_status_t st = pjsua_call_answer(call_id, 180, NULL, NULL);
+    pjsua_call_setting opt;
+    audio_only_setting(&opt);
+    pj_status_t st = pjsua_call_answer2(call_id, &opt, 180, NULL, NULL);
     printf("[PJSIPWrapper] Sent 180 Ringing, status=%d\n", st);
 
     if (g_incoming_call_cb) g_incoming_call_cb((int)call_id, remote_info, sip_call_id, push_call_id);
@@ -231,6 +244,22 @@ int PJSIPInit() {
     // Default logging config
     pjsua_logging_config_default(&log_cfg);
     log_cfg.console_level = 4;
+
+    // Copie des logs PJSIP (messages SIP compris) dans Documents/pjsip.log, récupérable
+    // sans Xcode : xcrun devicectl device copy from --domain-type appDataContainer ...
+    static char log_path[1024] = "";
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (docs) {
+        snprintf(log_path, sizeof(log_path), "%s/pjsip.log", docs.fileSystemRepresentation);
+        log_cfg.log_filename = pj_cstr(log_path);
+        log_cfg.level = 5;
+        log_cfg.log_file_flags = PJ_O_APPEND;
+        // Fichier remis à zéro au-delà de 5 Mo pour ne pas grossir indéfiniment.
+        NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:@(log_path) error:nil];
+        if (attrs && attrs.fileSize > 5 * 1024 * 1024) {
+            [[NSFileManager defaultManager] removeItemAtPath:@(log_path) error:nil];
+        }
+    }
 
     // Media : serveur en G.711 uniquement -> horloge à 8 kHz (comme Android),
     // ce qui évite tout rééchantillonnage dans le pont de conférence.
@@ -345,6 +374,9 @@ int PJSIPRegisterAccount(const char *username, const char *password, const char 
     status = pjsua_acc_add(&acc_cfg, PJ_TRUE, &acc_id);
     if (status == PJ_SUCCESS) {
         g_acc_id = acc_id;
+        pjsua_acc_set_default(acc_id);
+        printf("[PJSIPRegisterAccount] Account %d added (%s), cred_count=%u, default=%d\n",
+               acc_id, account_id, acc_cfg.cred_count, pjsua_acc_get_default());
         snprintf(g_acc_uri, sizeof(g_acc_uri), "%s", account_id);
         snprintf(g_acc_password, sizeof(g_acc_password), "%s", password);
         snprintf(g_acc_proxy, sizeof(g_acc_proxy), "%s", proxy_str);
@@ -366,8 +398,22 @@ int PJSIPUnregister() {
 // MARK: - Call Management
 
 int PJSIPMakeCall(const char *number) {
-    pjsua_acc_id acc_id = pjsua_acc_get_default();
+    // Toujours le compte enregistré (celui qui porte les identifiants), comme sur Android :
+    // c'est lui qui fournit les credentials pour rejouer l'INVITE après un 401/407.
+    pjsua_acc_id acc_id = (g_acc_id != PJSUA_INVALID_ID && pjsua_acc_is_valid(g_acc_id))
+        ? g_acc_id : pjsua_acc_get_default();
     pjsua_call_id call_id;
+
+    pjsua_acc_config acc_cfg_check;
+    pj_pool_t *pool = pjsua_pool_create("mkcall", 512, 512);
+    if (pool && pjsua_acc_get_config(acc_id, pool, &acc_cfg_check) == PJ_SUCCESS) {
+        printf("[PJSIPMakeCall] Using account %d (g_acc_id=%d, default=%d), id=%.*s, cred_count=%u\n",
+               acc_id, g_acc_id, pjsua_acc_get_default(),
+               (int)acc_cfg_check.id.slen, acc_cfg_check.id.ptr, acc_cfg_check.cred_count);
+    } else {
+        printf("[PJSIPMakeCall] ⚠️ Account %d invalid (g_acc_id=%d)\n", acc_id, g_acc_id);
+    }
+    if (pool) pj_pool_release(pool);
 
     char sip_uri[256];
     const char *domain = strchr(g_acc_uri, '@');
@@ -381,7 +427,9 @@ int PJSIPMakeCall(const char *number) {
     }
     pj_str_t uri = pj_cstr(sip_uri);
     
-    pj_status_t status = pjsua_call_make_call(acc_id, &uri, NULL, NULL, NULL, &call_id);
+    pjsua_call_setting opt;
+    audio_only_setting(&opt);
+    pj_status_t status = pjsua_call_make_call(acc_id, &uri, &opt, NULL, NULL, &call_id);
     
     if (status != PJ_SUCCESS) {
         return -1;
@@ -390,7 +438,9 @@ int PJSIPMakeCall(const char *number) {
 }
 
 int PJSIPAcceptCall(int call_id) {
-    return pjsua_call_answer((pjsua_call_id)call_id, 200, NULL, NULL);
+    pjsua_call_setting opt;
+    audio_only_setting(&opt);
+    return pjsua_call_answer2((pjsua_call_id)call_id, &opt, 200, NULL, NULL);
 }
 
 int PJSIPHangupCall(int call_id) {
