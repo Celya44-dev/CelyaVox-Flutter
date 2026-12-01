@@ -146,19 +146,27 @@ static void wrapper_on_incoming_call(pjsua_acc_id acc_id, pjsua_call_id call_id,
     if (g_incoming_call_cb) g_incoming_call_cb((int)call_id, remote_info, sip_call_id, push_call_id);
 }
 
-static void wrapper_on_call_media_state(pjsua_call_id call_id) {
+// Branche l'audio de l'appel sur le micro / haut-parleur (port 0 du pont de conférence).
+// pjsua_conf_connect() ouvre d'abord le périphérique audio s'il ne l'est pas : avec CallKit,
+// à la réponse, la session audio n'est pas encore active, l'ouverture échoue et la
+// connexion n'est PAS faite. PJSIPRestartAudio() rappelle donc cette fonction.
+static void connect_call_audio(pjsua_call_id call_id) {
     pjsua_call_info ci;
     if (pjsua_call_get_info(call_id, &ci) != PJ_SUCCESS) return;
     for (unsigned i = 0; i < ci.media_cnt; ++i) {
         if (ci.media[i].type == PJMEDIA_TYPE_AUDIO &&
             ci.media[i].status == PJSUA_CALL_MEDIA_ACTIVE) {
-            // Branche l'audio de l'appel sur le micro / haut-parleur.
             pjsua_conf_port_id slot = ci.media[i].stream.aud.conf_slot;
-            pjsua_conf_connect(slot, 0);
-            pjsua_conf_connect(0, slot);
-            printf("[PJSIPWrapper] Audio connected for call %d (slot=%d)\n", call_id, slot);
+            pj_status_t st_in = pjsua_conf_connect(slot, 0);
+            pj_status_t st_out = pjsua_conf_connect(0, slot);
+            printf("[PJSIPWrapper] Audio connect call %d (slot=%d): call->dev=%d dev->call=%d\n",
+                   call_id, slot, st_in, st_out);
         }
     }
+}
+
+static void wrapper_on_call_media_state(pjsua_call_id call_id) {
+    connect_call_audio(call_id);
 }
 
 // Vrai si le compte a une session d'enregistrement active.
@@ -271,6 +279,8 @@ int PJSIPInit() {
     pjsua_config_default(&ua_cfg);
     ua_cfg.max_calls = 4;
     ua_cfg.thread_cnt = 1;
+    // Même User-Agent que la version Android (en-tête User-Agent des requêtes SIP).
+    ua_cfg.user_agent = pj_str((char *)"CelyaVox Mobile");
     ua_cfg.cb.on_reg_state = &wrapper_on_reg_state;
     ua_cfg.cb.on_call_state = &wrapper_on_call_state;
     ua_cfg.cb.on_incoming_call = &wrapper_on_incoming_call;
@@ -480,6 +490,39 @@ int PJSIPRefreshAudio() {
     }
     
     printf("[PJSIPRefreshAudio] Audio devices refreshed successfully\n");
+    return PJ_SUCCESS;
+}
+
+// Ferme puis rouvre réellement le périphérique audio.
+// À appeler quand CallKit vient d'activer la session audio : PJSIP a souvent déjà ouvert
+// le périphérique au moment de la réponse (200 OK), AVANT cette activation, et il reste
+// alors muet. pjsua_set_snd_dev() seul ne suffit pas : avec les mêmes périphériques déjà
+// ouverts, il ne fait rien. pjsua_set_no_snd_dev() le ferme et change les identifiants,
+// ce qui force l'ouverture suivante.
+int PJSIPRestartAudio() {
+    pj_status_t status;
+    char errbuf[128];
+    pjsua_call_id call_ids[PJSUA_MAX_CALLS];
+    unsigned call_count = PJ_ARRAY_SIZE(call_ids);
+
+    if (pjsua_get_state() != PJSUA_STATE_RUNNING) return -1;
+
+    pjsua_set_no_snd_dev();
+    status = pjsua_set_snd_dev(-1, -2);
+    if (status != PJ_SUCCESS) {
+        pj_strerror(status, errbuf, sizeof(errbuf));
+        printf("[PJSIPRestartAudio] Error: pjsua_set_snd_dev failed: %d (%s)\n", status, errbuf);
+        return status;
+    }
+    printf("[PJSIPRestartAudio] Audio device reopened\n");
+
+    // Rebranche les appels dont la connexion audio a échoué faute de session active.
+    // Sans effet sur une connexion déjà en place.
+    if (pjsua_enum_calls(call_ids, &call_count) == PJ_SUCCESS) {
+        for (unsigned i = 0; i < call_count; ++i) {
+            connect_call_audio(call_ids[i]);
+        }
+    }
     return PJ_SUCCESS;
 }
 

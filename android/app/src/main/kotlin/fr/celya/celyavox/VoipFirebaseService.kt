@@ -103,131 +103,37 @@ class VoipFirebaseService : FirebaseMessagingService() {
     private fun handleIncomingCallPush(pushCallId: String, callerId: String) {
         // Mémorise le push : l'INVITE correspondant l'annulera (matchInvite).
         VoipFirebaseService.registerPendingPush(pushCallId, callerId)
-        if (shouldShowSimpleNotificationOnPush()) {
-            Log.i(TAG, "Device idle; showing simple notification immediately")
-            showSimpleIncomingCallNotification(pushCallId, callerId)
-            registerSipInBackground()
-            return
-        }
         registerSipInBackground()
-        Handler(Looper.getMainLooper()).postDelayed(
-            {
-                try {
-                    // Check if invite already arrived (race condition protection)
-                    if (!VoipFirebaseService.isWaitingForInvite) {
-                        Log.i(TAG, "Invite already received; skipping fallback")
-                        return@postDelayed
-                    }
-                    
-                    val sipEngine = PjsipEngine.instance
-                    val isRegistered = sipEngine.isRegistered()
-                    
-                    if (!isRegistered) {
-                        Log.w(TAG, "SIP not registered; showing simple notification")
-                        showSimpleIncomingCallNotification(pushCallId, callerId)
-                        return@postDelayed
-                    }
-                    
-                    if (VoipFirebaseService.fallbackRunnable != null) {
-                        Log.i(TAG, "Fallback already scheduled; skipping duplicate")
-                        return@postDelayed
-                    }
-                    
-                    Log.i(TAG, "SIP registered; scheduling 3s fallback timeout")
-                    scheduleIncomingCallFallback(pushCallId, callerId)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error processing push", e)
-                    showSimpleIncomingCallNotification(pushCallId, callerId)
-                }
-            },
-            FULL_SCREEN_DELAY_MS
-        )
+        // Aucune notification à la réception du push : l'appel est présenté à l'arrivée de
+        // l'INVITE. Si l'INVITE n'arrive jamais (appelant qui raccroche avant, réseau...),
+        // l'appel est signalé comme manqué. L'INVITE correspondant annule ce délai
+        // (cancelInviteWaitFallback) ; un appel non décroché est alors signalé par callEnded.
+        scheduleMissedCallIfNoInvite(callerId)
     }
 
-    private fun scheduleIncomingCallFallback(pushCallId: String, callerId: String) {
+    private fun scheduleMissedCallIfNoInvite(callerId: String) {
+        val context = applicationContext
         val runnable = Runnable {
-            if (VoipFirebaseService.isWaitingForInvite) {
-                Log.w(TAG, "Fallback timeout: showing simple notification")
-                showSimpleIncomingCallNotification(pushCallId, callerId)
-            } else {
-                Log.i(TAG, "Fallback timeout: invite already received, skipping")
+            // Un appel en cours (ex. INVITE arrivé mais non relié au push) : pas d'appel manqué.
+            if (PjsipEngine.instance.activeCallCount() > 0) {
+                Log.i(TAG, "No matching INVITE, but a call is in progress; no missed call notification")
+                return@Runnable
             }
+            Log.w(TAG, "No INVITE for push after ${MISSED_CALL_DELAY_MS}ms; showing missed call notification")
+            VoipFirebaseService.showCancelledCallNotification(context, "", callerId)
         }
-        VoipFirebaseService.scheduleInviteWaitFallback(runnable)
-    }
-
-    private fun shouldShowSimpleNotificationOnPush(): Boolean {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val interactive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-            powerManager.isInteractive
-        } else {
-            @Suppress("DEPRECATION")
-            powerManager.isScreenOn
-        }
-        if (interactive) return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
-        val activityManager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-        val hasTaskInRecents = activityManager.appTasks?.isNotEmpty() == true
-        return !hasTaskInRecents
-    }
-
-    private fun showSimpleIncomingCallNotification(pushCallId: String, callerId: String) {
-        ensureIncomingCallChannel()
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra("navigate_to_call_history", true)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or pendingIntentImmutableFlag()
-        )
-
-        val title = if (callerId.isNotEmpty()) callerId else "Appel entrant"
-        val notification = NotificationCompat.Builder(this, INCOMING_CALL_CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText("Appel recu")
-            .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentIntent(contentIntent)
-            .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
-
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(INCOMING_CALL_NOTIFICATION_ID, notification)
-        Log.i(TAG, "Incoming call notification displayed")
-    }
-
-    private fun ensureIncomingCallChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            INCOMING_CALL_CHANNEL_ID,
-            "VoIP Calls",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Incoming VoIP calls"
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-        manager.createNotificationChannel(channel)
-    }
-
-    private fun pendingIntentImmutableFlag(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        VoipFirebaseService.scheduleInviteWaitFallback(runnable, MISSED_CALL_DELAY_MS)
     }
 
     companion object {
         const val ACTION_FCM_TOKEN = "fr.celya.celyavox.FCM_TOKEN"
         const val EXTRA_TOKEN = "token"
         private const val INCOMING_CALL_CHANNEL_ID = "voip_call_channel"
+        /** Ancienne notification "Appel recu" (plus affichée) : encore retirée par sécurité. */
         private const val INCOMING_CALL_NOTIFICATION_ID = 2101
         private const val CANCELLED_CALL_NOTIFICATION_ID = 2102
-        private const val FULL_SCREEN_DELAY_MS = 500L
-        private const val INVITE_WAIT_TIMEOUT_MS = 3000L
+        /** Sans INVITE après ce délai, l'appel annoncé par push est signalé comme manqué. */
+        private const val MISSED_CALL_DELAY_MS = 15_000L
         private const val TAG = "VoipFirebaseService"
         private val fallbackHandler = Handler(Looper.getMainLooper())
         @Volatile var fallbackRunnable: Runnable? = null
@@ -310,7 +216,7 @@ class VoipFirebaseService : FirebaseMessagingService() {
         }
 
         @JvmStatic
-        fun scheduleInviteWaitFallback(runnable: Runnable) {
+        fun scheduleInviteWaitFallback(runnable: Runnable, delayMs: Long) {
             fallbackRunnable?.let { fallbackHandler.removeCallbacks(it) }
             // Une fois exécuté, le fallback doit être oublié : sinon fallbackRunnable reste
             // non-null pour toute la vie du process et les pushs suivants sont ignorés
@@ -321,7 +227,7 @@ class VoipFirebaseService : FirebaseMessagingService() {
                 runnable.run()
             }
             fallbackRunnable = wrapped
-            fallbackHandler.postDelayed(wrapped, INVITE_WAIT_TIMEOUT_MS)
+            fallbackHandler.postDelayed(wrapped, delayMs)
         }
 
         @JvmStatic

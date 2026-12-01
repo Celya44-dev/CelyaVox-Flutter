@@ -3,6 +3,21 @@ import UIKit
 import Flutter
 import CallKit
 import AVFoundation
+import UserNotifications
+import os
+
+// MARK: - Journal
+
+/// Les `print` n'apparaissent que dans la console Xcode : sur une app installée et réveillée
+/// par un push, ils sont perdus. Cette fonction remplace `print` pour tout le module Runner
+/// et écrit dans le journal système d'iOS, lisible depuis un Mac (app Console, ou
+/// `idevicesyslog -p Runner`).
+private let appLogger = Logger(subsystem: "fr.celya.celyavox", category: "app")
+
+func print(_ items: Any..., separator: String = " ", terminator: String = "\n") {
+    let message = items.map { "\($0)" }.joined(separator: separator)
+    appLogger.notice("\(message, privacy: .public)")
+}
 
 // MARK: - Event bridge (natif -> Flutter, canal "voip_events")
 
@@ -12,6 +27,9 @@ final class VoipEventBridge {
     static let shared = VoipEventBridge()
 
     private var sink: FlutterEventSink?
+
+    /// Flutter est abonné aux évènements.
+    var hasListener: Bool { sink != nil }
 
     func setSink(_ sink: FlutterEventSink?) {
         self.sink = sink
@@ -31,6 +49,84 @@ final class VoipEventBridge {
             sink(event)
         }
         if Thread.isMainThread { send() } else { DispatchQueue.main.async(execute: send) }
+    }
+}
+
+// MARK: - Appels manqués
+
+/// Notification locale « Appel reçu en absence » (même texte et même comportement qu'Android) :
+/// appel entrant non décroché (sauf refus par l'utilisateur), ou push sans INVITE.
+/// Un appui sur la notification ouvre l'historique des appels.
+final class MissedCallNotifier: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = MissedCallNotifier()
+
+    private static let notificationType = "missed_call"
+
+    /// Appui sur la notification avant que Flutter soit à l'écoute : rejoué à l'abonnement.
+    private var pendingNavigateToHistory = false
+
+    /// À appeler au lancement : le délégué doit être en place pour recevoir l'appui
+    /// sur une notification qui lance l'app.
+    func attach() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// Demande l'autorisation d'afficher des notifications (une seule fois, app au premier plan).
+    func requestAuthorizationIfNeeded() {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+                print("[MissedCall] Notification authorization granted=\(granted) error=\(error?.localizedDescription ?? "none")")
+            }
+        }
+    }
+
+    func show(callerId: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Appel reçu en absence"
+        content.body = callerId.isEmpty ? "L'appel a été annulé" : callerId
+        content.sound = .default
+        content.userInfo = ["type": MissedCallNotifier.notificationType]
+        let request = UNNotificationRequest(identifier: "missed_call_\(UUID().uuidString)",
+                                            content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error = error {
+                print("[MissedCall] Notification failed: \(error.localizedDescription)")
+            } else {
+                print("[MissedCall] Missed call notification shown for \"\(callerId)\"")
+            }
+        }
+    }
+
+    /// Navigation vers l'historique demandée avant l'abonnement de Flutter.
+    func consumePendingNavigation() -> Bool {
+        let pending = pendingNavigateToHistory
+        pendingNavigateToHistory = false
+        return pending
+    }
+
+    // Affichée aussi quand l'app est au premier plan (comme sur Android).
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let type = response.notification.request.content.userInfo["type"] as? String
+        if type == MissedCallNotifier.notificationType {
+            DispatchQueue.main.async {
+                if VoipEventBridge.shared.hasListener {
+                    VoipEventBridge.shared.emit(["type": "navigate_to_call_history"])
+                } else {
+                    self.pendingNavigateToHistory = true
+                }
+            }
+        }
+        completionHandler()
     }
 }
 
@@ -91,6 +187,9 @@ class PJSIPEngine {
         var number: String
     }
     private var calls: [Int: CallInfo] = [:]
+
+    /// Appels raccrochés / refusés depuis le téléphone : pas de notification d'appel manqué.
+    private var locallyEndedCalls = Set<Int>()
 
     init() {
         print("[PJSIPEngine] Initializing...")
@@ -269,14 +368,19 @@ class PJSIPEngine {
             return false
         }
 
-        // Appel en cours : on reporte l'unregister à la fin de l'appel.
+        // Appel en cours, ou appel annoncé par push dont l'INVITE n'est pas encore arrivé
+        // (ex. l'utilisateur décroche sur CallKit, l'app passe au premier plan et Flutter
+        // demande un unregister) : on reporte l'unregister, sinon le serveur n'enverrait
+        // jamais l'INVITE et l'appel décroché ne s'établirait pas.
         let activeCalls = PJSIPGetActiveCallCount()
-        if activeCalls > 0 {
-            print("[PJSIPEngine] Unregister deferred: \(activeCalls) call(s) in progress")
+        let awaitingInvite = CallKitManager.shared.hasPendingPushCall()
+        if activeCalls > 0 || awaitingInvite {
+            print("[PJSIPEngine] Unregister deferred: \(activeCalls) call(s) in progress, awaitingInvite=\(awaitingInvite)")
             unregisterPending = true
             return true
         }
         unregisterPending = false
+        print("[PJSIPEngine] Unregister allowed: no call, \(CallKitManager.shared.debugSummary())")
 
         // Flutter envoie plusieurs transitions (inactive, paused...) : un seul unregister suffit.
         guard isRegistered else {
@@ -327,6 +431,8 @@ class PJSIPEngine {
         let call = CallInfo(callId: callId, caller: caller, isIncoming: true,
                             sipCallId: sipCallId, pushCallId: pushCallId)
         calls[callId] = call
+        // Les numéros d'appel PJSIP sont réutilisés : repartir d'un état propre.
+        locallyEndedCalls.remove(callId)
 
         let appActive = UIApplication.shared.applicationState == .active
         let managedByCallKit = CallKitManager.shared.handleIncomingSipCall(
@@ -355,6 +461,14 @@ class PJSIPEngine {
 
         case PJSIP_WRAPPER_CALL_DISCONNECTED:
             let reason = "\(lastStatus) \(statusText)"
+            // Appel entrant jamais décroché et non refusé par l'utilisateur (l'appelant a
+            // raccroché, fin de sonnerie...) : notification d'appel manqué, comme sur Android.
+            if let call = calls[callId], call.isIncoming, !call.connected,
+               !locallyEndedCalls.contains(callId) {
+                print("[PJSIPEngine] Incoming call \(callId) missed (\(reason))")
+                MissedCallNotifier.shared.show(callerId: call.caller.display)
+            }
+            locallyEndedCalls.remove(callId)
             CallKitManager.shared.sipCallEnded(pjsipCallId: callId, lastStatus: lastStatus)
             calls.removeValue(forKey: callId)
             VoipEventBridge.shared.emit([
@@ -378,12 +492,25 @@ class PJSIPEngine {
             VoipEventBridge.shared.emit(
                 ["type": "call_connected", "callId": String(call.callId)].merging(call.callerFields) { a, _ in a })
         }
+        // App ouverte par un appui sur la notification d'appel manqué.
+        if MissedCallNotifier.shared.consumePendingNavigation() {
+            VoipEventBridge.shared.emit(["type": "navigate_to_call_history"])
+        }
     }
 
     private func handleCallEnded(callId: Int) {
         print("[PJSIPEngine] Call \(callId) ended (unregisterPending=\(unregisterPending))")
         guard unregisterPending else { return }
         // Laisse PJSIP libérer l'appel et l'app revenir éventuellement au premier plan.
+        DispatchQueue.main.asyncAfter(deadline: .now() + callEndGraceDelay) { [weak self] in
+            self?.runPendingUnregisterCheck()
+        }
+    }
+
+    /// Un appel annoncé par push ne recevra plus d'INVITE (délai dépassé, refus de CallKit) :
+    /// on vérifie si un unregister reporté doit maintenant être envoyé.
+    func pushCallSettled() {
+        guard unregisterPending else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + callEndGraceDelay) { [weak self] in
             self?.runPendingUnregisterCheck()
         }
@@ -396,9 +523,9 @@ class PJSIPEngine {
             unregisterPending = false
             return
         }
-        if PJSIPGetActiveCallCount() > 0 {
-            // Sera re-vérifié à la fin du prochain appel.
-            print("[PJSIPEngine] Pending unregister still deferred: call in progress")
+        if PJSIPGetActiveCallCount() > 0 || CallKitManager.shared.hasPendingPushCall() {
+            // Sera re-vérifié à la fin du prochain appel (ou à l'expiration du push).
+            print("[PJSIPEngine] Pending unregister still deferred: call in progress or INVITE awaited")
             return
         }
         print("[PJSIPEngine] Sending pending unregister (app in background, no call)")
@@ -503,6 +630,7 @@ class PJSIPEngine {
     @discardableResult
     func hangupSipCall(_ callId: Int) -> Bool {
         print("[PJSIPEngine] Hanging up call: \(callId)")
+        locallyEndedCalls.insert(callId)
         let status = PJSIPHangupCall(Int32(callId))
         if status == 0 {
             print("[PJSIPEngine] ✓ Call hung up")
@@ -604,6 +732,8 @@ final class CallKitManager: NSObject, CXProviderDelegate {
 
     /// Délai maximal entre le push et la réception de l'INVITE SIP.
     private let inviteTimeout: TimeInterval = 15
+    /// Délai pendant lequel un push peut encore concerner un appel déjà reçu par INVITE.
+    private let sipCallPushWindow: TimeInterval = 60
 
     private final class Entry {
         let uuid: UUID
@@ -638,6 +768,13 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         config.maximumCallsPerCallGroup = 1
         config.supportedHandleTypes = [.generic, .phoneNumber]
         config.includesCallsInRecents = true
+        // Logo CelyaVox sur l'écran d'appel natif : un appui ouvre l'app (transfert, etc.).
+        // Image "template" (seule la transparence compte), dans Assets.xcassets.
+        if let icon = UIImage(named: "CallKitIcon")?.pngData() {
+            config.iconTemplateImageData = icon
+        } else {
+            print("[CallKit] CallKitIcon introuvable dans Assets.xcassets")
+        }
         provider = CXProvider(configuration: config)
         super.init()
         provider.setDelegate(self, queue: nil) // main queue
@@ -647,10 +784,33 @@ final class CallKitManager: NSObject, CXProviderDelegate {
 
     /// À appeler pour CHAQUE push VoIP reçu (sinon iOS tue l'app et coupe les push).
     func reportIncomingCallFromPush(pushCallId: String, callerId: String, completion: @escaping () -> Void) {
+        let trimmedPushCallId = pushCallId.trimmingCharacters(in: .whitespaces)
+        let pushCallerNumber = CallerNumbers.digits(callerId)
+
+        // App encore enregistrée : l'INVITE de cet appel peut arriver AVANT le push, et
+        // l'appel est alors déjà affiché par CallKit. On ne crée pas de second appel :
+        // on signale à nouveau le même UUID. CallKit répond "UUID déjà connu", ce qui
+        // suffit à respecter l'obligation de signaler chaque push VoIP.
+        let now = Date()
+        let shown = entries.values
+            .filter { $0.pjsipCallId != nil && now.timeIntervalSince($0.createdAt) <= sipCallPushWindow }
+            .sorted { $0.createdAt < $1.createdAt }
+        if let existing = bestMatch(shown, pushCallId: trimmedPushCallId, callerNumber: pushCallerNumber) {
+            print("[CallKit] Push \(trimmedPushCallId) for call already shown \(existing.uuid) " +
+                  "(SIP call \(existing.pjsipCallId ?? -1)), no second call")
+            provider.reportNewIncomingCall(with: existing.uuid, update: makeUpdate(callerId: existing.callerId)) { error in
+                if let error = error {
+                    print("[CallKit] Re-report of existing call: \(error.localizedDescription) (expected)")
+                }
+                completion()
+            }
+            return
+        }
+
         let uuid = UUID()
         let entry = Entry(uuid: uuid, pjsipCallId: nil, callerId: callerId,
-                          pushCallId: pushCallId.trimmingCharacters(in: .whitespaces),
-                          pushCallerNumber: CallerNumbers.digits(callerId))
+                          pushCallId: trimmedPushCallId,
+                          pushCallerNumber: pushCallerNumber)
         entries[uuid] = entry
         print("[CallKit] Reporting push call \(uuid) pushCallId=\(pushCallId) caller=\"\(callerId)\"")
 
@@ -659,6 +819,9 @@ final class CallKitManager: NSObject, CXProviderDelegate {
                 // Ex. "Ne pas déranger", appel bloqué, appel déjà en cours.
                 print("[CallKit] reportNewIncomingCall failed: \(error.localizedDescription)")
                 self?.entries.removeValue(forKey: uuid)
+                PJSIPEngine.shared.pushCallSettled()
+            } else {
+                print("[CallKit] Push call \(uuid) reported to CallKit")
             }
             completion()
         }
@@ -670,6 +833,30 @@ final class CallKitManager: NSObject, CXProviderDelegate {
             entry.pendingAnswer?.fail()
             self.provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
             self.entries.removeValue(forKey: uuid)
+            // Appel jamais arrivé (appelant qui raccroche avant, réseau...) : appel manqué,
+            // sauf refus par l'utilisateur ou autre appel en cours (comme sur Android).
+            if !entry.endedLocally && PJSIPGetActiveCallCount() == 0 {
+                MissedCallNotifier.shared.show(callerId: entry.callerId)
+            }
+            PJSIPEngine.shared.pushCallSettled()
+        }
+    }
+
+    /// État des appels CallKit, pour le journal.
+    func debugSummary() -> String {
+        let now = Date()
+        let items = entries.values.map {
+            "\($0.uuid.uuidString.prefix(8)) sip=\($0.pjsipCallId.map(String.init) ?? "none") " +
+            "age=\(Int(now.timeIntervalSince($0.createdAt)))s answered=\($0.pendingAnswer != nil)"
+        }
+        return "callKitEntries=\(entries.count) [\(items.joined(separator: "; "))]"
+    }
+
+    /// Un appel annoncé par push attend encore son INVITE SIP.
+    func hasPendingPushCall() -> Bool {
+        let now = Date()
+        return entries.values.contains {
+            $0.pjsipCallId == nil && now.timeIntervalSince($0.createdAt) <= inviteTimeout
         }
     }
 
@@ -699,8 +886,12 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         if appActive { return false }
 
         // App en arrière-plan mais encore enregistrée (ex. appel juste terminé) : CallKit.
+        // L'en-tête X-Push-Call-Id et le numéro sont gardés pour reconnaître le push
+        // de ce même appel s'il arrive après l'INVITE (voir reportIncomingCallFromPush).
         let uuid = UUID()
-        let entry = Entry(uuid: uuid, pjsipCallId: pjsipCallId, callerId: callerId)
+        let entry = Entry(uuid: uuid, pjsipCallId: pjsipCallId, callerId: callerId,
+                          pushCallId: pushCallId.trimmingCharacters(in: .whitespaces),
+                          pushCallerNumber: CallerNumbers.digits(callerNumber))
         entries[uuid] = entry
         provider.reportNewIncomingCall(with: uuid, update: makeUpdate(callerId: callerId)) { [weak self] error in
             if let error = error {
@@ -734,6 +925,20 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         provider.reportCall(with: entry.uuid, endedAt: nil, reason: reason)
     }
 
+    /// Parmi des appels candidats (triés du plus ancien au plus récent) :
+    /// 1. celui dont l'identifiant de push est égal à `pushCallId` (si connu) ;
+    /// 2. sinon, le premier de même numéro d'appelant (accepté si l'un des numéros est inconnu).
+    /// Un identifiant différent n'empêche pas l'association par numéro : l'app ne gère
+    /// qu'un appel à la fois, et un second appel CallKit pour la même sonnerie serait pire.
+    private func bestMatch(_ candidates: [Entry], pushCallId: String, callerNumber: String) -> Entry? {
+        if !pushCallId.isEmpty, let byId = candidates.first(where: { $0.pushCallId == pushCallId }) {
+            return byId
+        }
+        return candidates.first {
+            CallerNumbers.match($0.pushCallerNumber, callerNumber, acceptIfUnknown: true)
+        }
+    }
+
     /// Push en attente correspondant à cet INVITE :
     /// 1. X-Push-Call-Id de l'INVITE == "callId" du push (si les deux sont connus) ;
     /// 2. sinon, même numéro d'appelant (accepté si l'un des numéros est inconnu).
@@ -745,12 +950,7 @@ final class CallKitManager: NSObject, CXProviderDelegate {
             .filter { $0.pjsipCallId == nil && now.timeIntervalSince($0.createdAt) <= inviteTimeout }
             .sorted { $0.createdAt < $1.createdAt }
 
-        let match = pending.first { entry in
-            if !headerId.isEmpty && !entry.pushCallId.isEmpty {
-                return entry.pushCallId == headerId
-            }
-            return CallerNumbers.match(entry.pushCallerNumber, callerNumber, acceptIfUnknown: true)
-        }
+        let match = bestMatch(pending, pushCallId: headerId, callerNumber: callerNumber)
         print("[CallKit] matchPendingPush header=\(headerId) number=\(callerNumber) " +
               "pending=\(pending.count) -> \(match?.uuid.uuidString ?? "none")")
         return match
@@ -796,6 +996,8 @@ final class CallKitManager: NSObject, CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        print("[CallKit] Answer action for \(action.callUUID), known=\(entries[action.callUUID] != nil), " +
+              "sipCall=\(entries[action.callUUID]?.pjsipCallId.map(String.init) ?? "none")")
         guard let entry = entries[action.callUUID] else { action.fail(); return }
         if entry.pjsipCallId == nil {
             // INVITE pas encore reçu : on répondra dès son arrivée.
@@ -807,6 +1009,7 @@ final class CallKitManager: NSObject, CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        print("[CallKit] End action for \(action.callUUID), known=\(entries[action.callUUID] != nil)")
         guard let entry = entries[action.callUUID] else { action.fulfill(); return }
         entry.endedLocally = true
         entry.pendingAnswer?.fail()
@@ -837,8 +1040,10 @@ final class CallKitManager: NSObject, CXProviderDelegate {
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         // CallKit a activé la session audio : PJSIP peut ouvrir le micro / haut-parleur.
-        print("[CallKit] Audio session activated")
-        try? PJSIPEngine.shared.refreshAudio()
+        // Le périphérique a pu être ouvert à la réponse (200 OK), avant cette activation,
+        // et resterait muet : on le rouvre dans la session désormais active.
+        let status = PJSIPRestartAudio()
+        print("[CallKit] Audio session activated, audio device restart status=\(status)")
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {

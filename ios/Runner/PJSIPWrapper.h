@@ -65,6 +65,8 @@ int PJSIPSendDTMF(int call_id, const char *digits);
 
 // Audio Management
 int PJSIPRefreshAudio(void);
+// Ferme puis rouvre le périphérique audio (activation de la session audio par CallKit).
+int PJSIPRestartAudio(void);
 
 // Cleanup
 void PJSIPDestroy(void);

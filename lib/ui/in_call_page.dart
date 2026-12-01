@@ -10,6 +10,7 @@ import '../platform/microphone_permission.dart';
 import '../theme/app_theme.dart';
 import 'call_screens.dart';
 import 'dialpad_page.dart';
+import 'transfer_page.dart';
 import 'widgets/celya_widgets.dart';
 
 class InCallPage extends StatefulWidget {
@@ -361,13 +362,42 @@ class _InCallPageState extends State<InCallPage> {
 
   Widget _buildControls() {
     final bluetoothLabel = _bluetoothOn && _bluetoothName.isNotEmpty ? _bluetoothName : 'Bluetooth';
-    // Une seule ligne de 4 commandes, chacune prend un quart de la largeur.
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final controls = _controls(bluetoothLabel);
+    // 5 commandes : 3 sur la 1re ligne, 2 centrées sur la 2e (même largeur de colonne).
+    return Column(
       children: [
-        for (final control in _controls(bluetoothLabel)) Expanded(child: control),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final control in controls.take(3)) Expanded(flex: 2, child: control),
+          ],
+        ),
+        const SizedBox(height: 20),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Spacer(),
+            for (final control in controls.skip(3)) Expanded(flex: 2, child: control),
+            const Spacer(),
+          ],
+        ),
       ],
     );
+  }
+
+  Future<void> _openTransfer() async {
+    if (widget.callId.isEmpty) {
+      _showMessage('CallId indisponible');
+      return;
+    }
+    if (_showDtmf) setState(() => _showDtmf = false);
+    final number = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => TransferPage(engine: widget.engine, callId: widget.callId),
+      ),
+    );
+    if (!mounted || number == null) return;
+    _showMessage('Transfert vers $number demandé. Raccrochez pour le finaliser.');
   }
 
   List<Widget> _controls(String bluetoothLabel) {
@@ -395,6 +425,12 @@ class _InCallPageState extends State<InCallPage> {
           label: bluetoothLabel,
           active: _bluetoothOn,
           onPressed: _bluetoothAvailable ? _toggleBluetooth : null,
+        ),
+        CallControlButton(
+          icon: Icons.phone_forwarded,
+          label: 'Transfert',
+          // Transfert possible une fois la communication établie.
+          onPressed: _connectedAt == null ? null : _openTransfer,
         ),
     ];
   }

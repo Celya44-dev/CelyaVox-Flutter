@@ -28,6 +28,19 @@ class AppDelegate: FlutterAppDelegate, PKPushRegistryDelegate {
     }
     print("[AppDelegate] ===== PLUGIN REGISTRATION END =====")
     
+    // Notifications d'appel manqué : délégué en place dès le lancement (appui qui ouvre l'app).
+    MissedCallNotifier.shared.attach()
+
+    // Secrets du provisioning lisibles téléphone verrouillé (réveil par push VoIP).
+    ProvisioningManagerStub.shared.migrateKeychainAccessibility()
+    NotificationCenter.default.addObserver(
+      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { _ in
+      ProvisioningManagerStub.shared.migrateKeychainAccessibility()
+      // Autorisation des notifications demandée app au premier plan (une seule fois).
+      MissedCallNotifier.shared.requestAuthorizationIfNeeded()
+    }
+
     // VoIP Push : à configurer dès le lancement, car quand l'app est lancée par un push,
     // iOS délivre ce push dès que le registre a un délégué.
     setupVoIPPush()
@@ -434,7 +447,31 @@ struct SipAccountConfig {
 // MARK: - Provisioning Manager Stub
 class ProvisioningManagerStub {
   static let shared = ProvisioningManagerStub()
-  
+
+  private static let keychainService = "fr.celya.celyavoxFlutter"
+
+  /// Les secrets enregistrés par d'anciennes versions du plugin de provisioning ont
+  /// l'accessibilité par défaut "WhenUnlocked" : illisibles téléphone verrouillé, donc
+  /// impossible de s'enregistrer en SIP après un push. On les passe en "AfterFirstUnlock".
+  /// Ne fonctionne que téléphone déverrouillé : appelée au lancement et au retour au
+  /// premier plan, elle finit par aboutir ; sans effet une fois la migration faite.
+  func migrateKeychainAccessibility() {
+    for account in ["sip_password", "api_key", "ldap_password"] {
+      let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: ProvisioningManagerStub.keychainService,
+        kSecAttrAccount as String: account,
+      ]
+      let update: [String: Any] = [
+        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+      ]
+      let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+      if status != errSecSuccess && status != errSecItemNotFound {
+        print("[ProvisioningManagerStub] Keychain accessibility update for \(account) failed: \(status)")
+      }
+    }
+  }
+
   func getUsername() -> String? {
     return UserDefaults.standard.string(forKey: "sip_username")
   }
@@ -455,6 +492,8 @@ class ProvisioningManagerStub {
       if status == errSecSuccess, let data = result as? Data {
         return String(data: data, encoding: .utf8)
       }
+      // -25308 (errSecInteractionNotAllowed) : téléphone verrouillé et secret "WhenUnlocked".
+      print("[ProvisioningManagerStub] SIP password not readable from keychain: status=\(status)")
     } catch {
       print("[ProvisioningManagerStub] Error getting password from keychain: \(error)")
     }
