@@ -1,15 +1,19 @@
 #!/usr/bin/env php
 <?php
 
-function sendWakeUpNotification($token, $callerid) {
-    
+function sendWakeUpNotification($token, $callerid, $platform = '') {
+
     $url = "https://celyavox.celya.fr/phone/wake_app.php";
-    
+
     $ch = curl_init($url);
     curl_setopt($ch, CURLOPT_HTTPHEADER, [
         'Content-Type: application/json'
     ]);
     $message = [ 'server' => gethostname(), 'token' => $token, 'callerid' => $callerid ];
+    // "android" ou "ios" ; si absent, wake_app.php la déduit de la forme du jeton.
+    if ($platform !== '') {
+        $message['platform'] = $platform;
+    }
     curl_setopt($ch, CURLOPT_POST, true);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($message));
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -45,9 +49,11 @@ include '/etc/freepbx.conf';
 // --- MAIN ---
 $token = $_SERVER["argv"][1];
 $callerid = $_SERVER["argv"][2];
+// 3e argument optionnel : plateforme enregistrée avec le jeton (fcm/settoken).
+$platform = isset($_SERVER["argv"][3]) ? trim($_SERVER["argv"][3]) : '';
 // Envoi de la notification
 echo("On envoie la demande de notif par webservice au serveur CelyaVox");
-$result = sendWakeUpNotification($token, $callerid);
+$result = sendWakeUpNotification($token, $callerid, $platform);
 if ( $result['success'] == 1 ){
     echo("Envoie OK");
 }else{
