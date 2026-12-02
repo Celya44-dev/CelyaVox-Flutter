@@ -9,7 +9,9 @@
  *                                   a la forme d'un jeton APNs (64 caractères hexadécimaux),
  *                                   sinon "android".
  *   - callerid (string, optionnel)
- *   - callid   (string, optionnel) identifiant d'appel transmis à l'app (sinon généré)
+ *   - callid   (string ou nombre, optionnel) identifiant d'appel transmis à l'app (sinon
+ *              généré). Doit valoir l'en-tête X-Push-Call-Id de l'INVITE (ex. "1796227826.528").
+ *              Noms acceptés : callid, callId, call_id, CallId, uniqueid, uuid ; JSON, POST ou GET.
  *   - debug    (bool, optionnel)   active les logs détaillés pour CETTE requête
  *
  * Android : notification silencieuse (data-only) via Firebase (FCM) pour réveiller l'app
@@ -241,7 +243,51 @@ function generateJWT($serviceAccount) {
 }
 
 // Obtenir un access token OAuth2
-function getAccessToken($serviceAccount) {
+/**
+ * Jeton OAuth2 Google, valable 1 heure : gardé en cache (fichier) et réutilisé jusqu'à
+ * 5 minutes avant son expiration, pour éviter un appel réseau à chaque push.
+ * $forceRefresh : ignore le cache (jeton refusé par FCM).
+ */
+function getAccessToken($serviceAccount, $forceRefresh = false) {
+    $cacheFile = getenv('FCM_TOKEN_CACHE') ?: rtrim(sys_get_temp_dir(), '/') . '/celyavox_fcm_token.json';
+    $email = $serviceAccount['client_email'] ?? '';
+    $now = time();
+
+    if (!$forceRefresh) {
+        $cached = @json_decode((string)@file_get_contents($cacheFile), true);
+        if (is_array($cached)
+            && ($cached['client_email'] ?? null) === $email
+            && !empty($cached['access_token'])
+            && (int)($cached['expires_at'] ?? 0) - 300 > $now) {
+            stepDone('oauth_token', 'cache (expire dans ' . ((int)$cached['expires_at'] - $now) . 's)');
+            return $cached['access_token'];
+        }
+    }
+
+    $token = fetchAccessToken($serviceAccount, $expiresIn);
+    if ($token) {
+        // Écriture atomique, fichier lisible uniquement par l'utilisateur du serveur web.
+        $tmp = $cacheFile . '.' . getmypid() . '.tmp';
+        $payload = json_encode([
+            'client_email' => $email,
+            'access_token' => $token,
+            'expires_at' => $now + $expiresIn,
+        ]);
+        if (@file_put_contents($tmp, $payload) !== false) {
+            @chmod($tmp, 0600);
+            if (!@rename($tmp, $cacheFile)) {
+                @unlink($tmp);
+            }
+        } else {
+            logWarn("Cache du jeton OAuth2 non inscriptible : $cacheFile (un jeton sera demandé à chaque push)");
+        }
+    }
+    return $token;
+}
+
+/** Demande un nouveau jeton OAuth2 à Google. $expiresIn reçoit sa durée de validité (s). */
+function fetchAccessToken($serviceAccount, &$expiresIn) {
+    $expiresIn = 3600;
     $jwt = generateJWT($serviceAccount);
     stepDone('jwt_sign');
 
@@ -266,6 +312,9 @@ function getAccessToken($serviceAccount) {
     }
 
     $data = json_decode($response, true);
+    if (!empty($data['expires_in'])) {
+        $expiresIn = (int)$data['expires_in'];
+    }
     return $data['access_token'] ?? null;
 }
 
@@ -347,21 +396,36 @@ function sendWakeUpNotification($token, $callerid, $callId) {
 
     $url = "https://fcm.googleapis.com/v1/projects/{$projectId}/messages:send";
 
-    $ch = curl_init($url);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'Authorization: Bearer ' . $accessToken,
-        'Content-Type: application/json'
-    ]);
-    curl_setopt($ch, CURLOPT_POST, true);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($message));
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+    // Deux essais au plus : si le jeton en cache est refusé (401), on en redemande un.
+    for ($attempt = 1; $attempt <= 2; $attempt++) {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            'Authorization: Bearer ' . $accessToken,
+            'Content-Type: application/json'
+        ]);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($message));
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
 
-    $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $error = curl_error($ch);
-    stepDone('fcm_send', curlTimings($ch));
-    curl_close($ch);
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $error = curl_error($ch);
+        stepDone('fcm_send', curlTimings($ch));
+        curl_close($ch);
+
+        if ($httpCode != 401 || $attempt == 2) {
+            break;
+        }
+        logWarn('FCM 401 : jeton OAuth2 refusé, nouvelle demande de jeton');
+        $accessToken = getAccessToken($serviceAccount, true);
+        if (!$accessToken) {
+            return [
+                'success' => false,
+                'error' => 'Impossible d\'obtenir le token OAuth2'
+            ];
+        }
+    }
 
     if ($error) {
         return [
@@ -584,6 +648,31 @@ function sendApnsVoipNotification($token, $callerid, $callId) {
     ];
 }
 
+/**
+ * Identifiant d'appel transmis par le PBX (valeur de l'en-tête X-Push-Call-Id de l'INVITE,
+ * ex. "1796227826.528"). Plusieurs noms acceptés, en chaîne ou en nombre JSON.
+ * Un nombre JSON est relu tel qu'écrit dans le corps brut : json_decode() le convertirait
+ * en flottant et pourrait en changer l'écriture.
+ * Retourne null si aucun identifiant exploitable n'est présent.
+ */
+function findCallId(array $fields, $rawBody = null) {
+    foreach (['callid', 'callId', 'call_id', 'CallId', 'uniqueid', 'uuid'] as $key) {
+        if (!array_key_exists($key, $fields)) continue;
+        $value = $fields[$key];
+        if (is_int($value) || is_float($value)) {
+            if (is_string($rawBody)
+                && preg_match('/"' . preg_quote($key, '/') . '"\s*:\s*(-?[0-9][0-9.eE+-]*)/', $rawBody, $m)) {
+                return $m[1];
+            }
+            $value = (string)$value;
+        }
+        if (is_string($value) && trim($value) !== '') {
+            return trim($value);
+        }
+    }
+    return null;
+}
+
 // Validation du token
 function isValidToken($token) {
     // Les tokens FCM font généralement plus de 100 caractères
@@ -653,7 +742,7 @@ if (is_array($decoded)) {
     $token = $decoded['token'] ?? null;
     $platform = $decoded['platform'] ?? null;
     $callerid = $decoded['callerid'] ?? null;
-    $callId = $decoded['callid'] ?? null;
+    $callId = findCallId($decoded, $rawBody);
     $debugParam = $decoded['debug'] ?? null;
 }
 
@@ -661,13 +750,22 @@ $server = $server ?? ($_POST['server'] ?? $_POST['serveur'] ?? null);
 $token = $token ?? ($_POST['token'] ?? null);
 $platform = $platform ?? ($_POST['platform'] ?? null);
 $callerid = $callerid ?? ($_POST['callerid'] ?? null);
-$callId = $callId ?? ($_POST['callid'] ?? null);
+$callId = $callId ?? findCallId($_POST) ?? findCallId($_GET);
 $debugParam = $debugParam ?? ($_POST['debug'] ?? $_GET['debug'] ?? null);
+
+// Champs reçus (noms seulement, jamais les valeurs) : aide à diagnostiquer un paramètre ignoré.
+logDebug('Champs reçus: json=[' . (is_array($decoded) ? implode(',', array_keys($decoded)) : '-')
+    . '] post=[' . implode(',', array_keys($_POST)) . '] get=[' . implode(',', array_keys($_GET)) . ']'
+    . ' content-type=' . ($_SERVER['CONTENT_TYPE'] ?? '-'));
 
 $server = is_string($server) ? trim($server) : '';
 $token = is_string($token) ? trim($token) : '';
 $callerid = is_string($callerid) ? trim($callerid) : '';
-$callId = is_string($callId) && trim($callId) !== '' ? trim($callId) : uniqid();
+if ($callId === null) {
+    // Sans identifiant fourni, l'app ne pourra relier le push à l'INVITE que par le numéro.
+    $callId = uniqid();
+    logDebug("Aucun identifiant d'appel reçu (callid) : identifiant généré $callId");
+}
 $requestDebug = $debugParam !== null && isTruthy($debugParam);
 
 // Plateforme : "ios" ou "android". Absente ou inconnue (anciennes versions de l'app,

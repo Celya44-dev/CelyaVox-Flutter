@@ -600,7 +600,9 @@ class CallActivity : AppCompatActivity() {
 
     private fun tryAcceptAndOpenMain(callId: String) {
         Log.i(TAG, "Accept clicked, accepting callId=$callId")
-        val ok = PjsipEngine.instance.acceptCall(callId)
+        // Même préparation audio que depuis l'app (mode communication, routage, focus) :
+        // l'écran d'appel avait mis le mode normal pour la sonnerie.
+        val ok = VoipEngine.acceptIncomingCall(applicationContext, callId)
         Log.i(TAG, "Accept action result callId=$callId ok=$ok")
         if (!ok) {
             Log.w(TAG, "Accept failed; keeping CallActivity open for retry")

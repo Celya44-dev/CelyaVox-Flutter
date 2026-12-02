@@ -176,40 +176,7 @@ class VoipEngine(
 
     private fun initCallAudio() {
         val ctx = appContext ?: return
-        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        
-        Log.i(TAG, ">>> [OUTGOING] CALL: initCallAudio() BEGIN")
-        logAudioState(audioManager, "BEFORE initCallAudio()")
-        
-        // Set audio mode to communication and unmute microphone
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isMicrophoneMute = false
-        // Casque Bluetooth connecté → l'appel passe dedans ; sinon écouteur.
-        CallAudioRouter.routeDefault(ctx)
-
-        // Request audio focus for voice call
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(false)
-                .setOnAudioFocusChangeListener { }
-                .build()
-            audioManager.requestAudioFocus(request)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                null,
-                AudioManager.STREAM_VOICE_CALL,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-            )
-        }
-        
-        logAudioState(audioManager, "AFTER initCallAudio()")
-        Log.i(TAG, ">>> [OUTGOING] CALL: initCallAudio() END\n")
+        prepareCallAudio(ctx)
     }
 
     fun setSpeakerphone(enabled: Boolean) {
@@ -251,20 +218,6 @@ class VoipEngine(
         audioManager.isMicrophoneMute = enabled
         logAudioState(audioManager, "AFTER setMuted($enabled)")
         Log.i(TAG, ">>> setMuted($enabled) END\n")
-    }
-
-    private fun logAudioState(audioManager: AudioManager, label: String) {
-        Log.i(TAG, ">>> ============================================")
-        Log.i(TAG, ">>> AUDIO STATE: $label")
-        Log.i(TAG, ">>> ============================================")
-        Log.i(TAG, ">>> AudioManager.mode: ${audioManager.mode} (MODE_NORMAL=${AudioManager.MODE_NORMAL}, MODE_IN_COMMUNICATION=${AudioManager.MODE_IN_COMMUNICATION}, MODE_IN_CALL=${AudioManager.MODE_IN_CALL})")
-        Log.i(TAG, ">>> isSpeakerphoneOn: ${audioManager.isSpeakerphoneOn}")
-        Log.i(TAG, ">>> isMicrophoneMute: ${audioManager.isMicrophoneMute}")
-        Log.i(TAG, ">>> isBluetoothScoOn: ${audioManager.isBluetoothScoOn}")
-        Log.i(TAG, ">>> Volume STREAM_VOICE_CALL: ${audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)} / Max: ${audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}")
-        Log.i(TAG, ">>> Volume STREAM_MUSIC: ${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)} / Max: ${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}")
-        Log.i(TAG, ">>> RingerMode: ${audioManager.ringerMode} (SILENT=${AudioManager.RINGER_MODE_SILENT}, VIBRATE=${AudioManager.RINGER_MODE_VIBRATE}, NORMAL=${AudioManager.RINGER_MODE_NORMAL})")
-        Log.i(TAG, ">>> ============================================")
     }
 
     fun isBluetoothAvailable(): Boolean {
@@ -1005,6 +958,75 @@ class VoipEngine(
         @JvmStatic
         fun stopRinging() {
             instance?.stopInAppRinging()
+        }
+
+        /**
+         * Préparation audio d'un appel : mode communication, micro actif, routage
+         * (Bluetooth ou écouteur) et focus audio. À faire AVANT que PJSIP ouvre le micro :
+         * en mode normal, Android n'applique pas le traitement "voix" (gain, écho, bruit).
+         */
+        @JvmStatic
+        fun prepareCallAudio(ctx: Context) {
+            val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+            Log.i(TAG, ">>> CALL: prepareCallAudio() BEGIN")
+            logAudioState(audioManager, "BEFORE prepareCallAudio()")
+
+            // Set audio mode to communication and unmute microphone
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager.isMicrophoneMute = false
+            // Casque Bluetooth connecté → l'appel passe dedans ; sinon écouteur.
+            CallAudioRouter.routeDefault(ctx)
+
+            // Request audio focus for voice call
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                audioManager.requestAudioFocus(request)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
+
+            logAudioState(audioManager, "AFTER prepareCallAudio()")
+            Log.i(TAG, ">>> CALL: prepareCallAudio() END\n")
+        }
+
+        /**
+         * Décroche un appel entrant avec la même préparation audio que depuis l'app
+         * (écran d'appel plein écran, téléphone en veille) : sans elle, le micro est
+         * ouvert en mode normal et son niveau n'est pas correct.
+         */
+        @JvmStatic
+        fun acceptIncomingCall(ctx: Context, callId: String): Boolean {
+            prepareCallAudio(ctx)
+            PjsipEngine.instance.refreshAudio()
+            return PjsipEngine.instance.acceptCall(callId)
+        }
+
+        private fun logAudioState(audioManager: AudioManager, label: String) {
+            Log.i(TAG, ">>> ============================================")
+            Log.i(TAG, ">>> AUDIO STATE: $label")
+            Log.i(TAG, ">>> ============================================")
+            Log.i(TAG, ">>> AudioManager.mode: ${audioManager.mode} (MODE_NORMAL=${AudioManager.MODE_NORMAL}, MODE_IN_COMMUNICATION=${AudioManager.MODE_IN_COMMUNICATION}, MODE_IN_CALL=${AudioManager.MODE_IN_CALL})")
+            Log.i(TAG, ">>> isSpeakerphoneOn: ${audioManager.isSpeakerphoneOn}")
+            Log.i(TAG, ">>> isMicrophoneMute: ${audioManager.isMicrophoneMute}")
+            Log.i(TAG, ">>> isBluetoothScoOn: ${audioManager.isBluetoothScoOn}")
+            Log.i(TAG, ">>> Volume STREAM_VOICE_CALL: ${audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)} / Max: ${audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}")
+            Log.i(TAG, ">>> Volume STREAM_MUSIC: ${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)} / Max: ${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}")
+            Log.i(TAG, ">>> RingerMode: ${audioManager.ringerMode} (SILENT=${AudioManager.RINGER_MODE_SILENT}, VIBRATE=${AudioManager.RINGER_MODE_VIBRATE}, NORMAL=${AudioManager.RINGER_MODE_NORMAL})")
+            Log.i(TAG, ">>> ============================================")
         }
     }
 }

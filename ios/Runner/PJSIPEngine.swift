@@ -147,8 +147,9 @@ class PJSIPEngine {
     /// avant de suspendre l'app.
     private var unregisterBgTask: UIBackgroundTaskIdentifier = .invalid
 
-    /// Délai après la fin d'un appel avant de vérifier s'il faut se désenregistrer.
-    private let callEndGraceDelay: TimeInterval = 1.5
+    /// Fin d'appel : l'unregister reporté part immédiatement. Si PJSIP compte encore
+    /// l'appel terminé (pas encore libéré), on revérifie une fois après ce court délai.
+    private let callReleaseRetryDelay: TimeInterval = 0.3
     /// Durée maximale de la tâche d'arrière-plan si le serveur ne répond pas.
     private let unregisterBgTimeout: TimeInterval = 10
     /// Après un push, délai au-delà duquel on se désenregistre si aucun appel n'est en cours.
@@ -280,6 +281,10 @@ class PJSIPEngine {
             print("[PJSIPEngine] ⚠️ Already registered to \(currentAccount), skipping duplicate registration")
             if let message = lastRegistrationMessage {
                 VoipEventBridge.shared.emit(["type": "registration", "message": message])
+                // Déjà enregistré quand le push arrive : l'INVITE est attendu tout de suite.
+                if message.hasPrefix("200") {
+                    CallKitManager.shared.sipRegistered()
+                }
             }
             return true
         }
@@ -422,6 +427,11 @@ class PJSIPEngine {
         if !registered && unregisterBgTask != .invalid {
             endUnregisterBackgroundTask()
         }
+
+        // Enregistré : un appel annoncé par push doit recevoir son INVITE dans la foulée.
+        if registered {
+            CallKitManager.shared.sipRegistered()
+        }
     }
 
     private func handleIncomingCall(callId: Int, remoteInfo: String, sipCallId: String, pushCallId: String) {
@@ -500,35 +510,63 @@ class PJSIPEngine {
 
     private func handleCallEnded(callId: Int) {
         print("[PJSIPEngine] Call \(callId) ended (unregisterPending=\(unregisterPending))")
+        schedulePendingUnregisterCheck()
+    }
+
+    /// Envoie immédiatement l'unregister reporté (fin d'appel, push sans INVITE).
+    /// iOS suspend l'app dès que l'écran CallKit se ferme (constaté : ~170 ms après le
+    /// CANCEL) : une tâche d'arrière-plan garde l'app active le temps d'envoyer
+    /// l'unregister et de recevoir sa réponse (voir unregister()).
+    private func schedulePendingUnregisterCheck() {
         guard unregisterPending else { return }
-        // Laisse PJSIP libérer l'appel et l'app revenir éventuellement au premier plan.
-        DispatchQueue.main.asyncAfter(deadline: .now() + callEndGraceDelay) { [weak self] in
-            self?.runPendingUnregisterCheck()
+        beginUnregisterBackgroundTask()
+        // Après le traitement en cours de la fin d'appel (PJSIP libère l'appel).
+        DispatchQueue.main.async { [weak self] in
+            self?.runPendingUnregisterCheck(retryIfCallNotReleased: true)
         }
     }
 
     /// Un appel annoncé par push ne recevra plus d'INVITE (délai dépassé, refus de CallKit) :
     /// on vérifie si un unregister reporté doit maintenant être envoyé.
     func pushCallSettled() {
-        guard unregisterPending else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + callEndGraceDelay) { [weak self] in
-            self?.runPendingUnregisterCheck()
-        }
+        schedulePendingUnregisterCheck()
     }
 
-    private func runPendingUnregisterCheck() {
-        guard unregisterPending else { return }
+    private func runPendingUnregisterCheck(retryIfCallNotReleased: Bool = false) {
+        guard unregisterPending else {
+            endUnregisterBackgroundTask()
+            return
+        }
         if UIApplication.shared.applicationState == .active {
             print("[PJSIPEngine] Pending unregister cancelled: app is active")
             unregisterPending = false
+            endUnregisterBackgroundTask()
+            return
+        }
+        if retryIfCallNotReleased && PJSIPGetActiveCallCount() > 0
+            && !CallKitManager.shared.hasPendingPushCall() {
+            // Juste après la fin d'appel, PJSIP peut encore compter l'appel terminé :
+            // une seule nouvelle vérification (la tâche d'arrière-plan reste active).
+            print("[PJSIPEngine] Pending unregister: call not released yet, retrying in \(callReleaseRetryDelay)s")
+            DispatchQueue.main.asyncAfter(deadline: .now() + callReleaseRetryDelay) { [weak self] in
+                self?.runPendingUnregisterCheck()
+            }
             return
         }
         if PJSIPGetActiveCallCount() > 0 || CallKitManager.shared.hasPendingPushCall() {
             // Sera re-vérifié à la fin du prochain appel (ou à l'expiration du push).
             print("[PJSIPEngine] Pending unregister still deferred: call in progress or INVITE awaited")
+            endUnregisterBackgroundTask()
+            return
+        }
+        guard isRegistered else {
+            print("[PJSIPEngine] Pending unregister: already unregistered")
+            unregisterPending = false
+            endUnregisterBackgroundTask()
             return
         }
         print("[PJSIPEngine] Sending pending unregister (app in background, no call)")
+        // unregister() relance la tâche d'arrière-plan, terminée à la réponse du serveur.
         _ = unregister()
     }
 
@@ -732,6 +770,8 @@ final class CallKitManager: NSObject, CXProviderDelegate {
 
     /// Délai maximal entre le push et la réception de l'INVITE SIP.
     private let inviteTimeout: TimeInterval = 15
+    /// Délai maximal entre l'enregistrement SIP réussi et l'INVITE (voir sipRegistered).
+    private let inviteAfterRegisterTimeout: TimeInterval = 5
     /// Délai pendant lequel un push peut encore concerner un appel déjà reçu par INVITE.
     private let sipCallPushWindow: TimeInterval = 60
 
@@ -826,20 +866,44 @@ final class CallKitManager: NSObject, CXProviderDelegate {
             completion()
         }
 
-        // INVITE jamais reçu (appel annulé avant, réseau...) : on retire l'appel de l'écran.
+        // INVITE jamais reçu (enregistrement impossible, réseau...) : on retire l'appel de l'écran.
         DispatchQueue.main.asyncAfter(deadline: .now() + inviteTimeout) { [weak self] in
-            guard let self = self, let entry = self.entries[uuid], entry.pjsipCallId == nil else { return }
-            print("[CallKit] No SIP INVITE for push call \(uuid), ending it")
-            entry.pendingAnswer?.fail()
-            self.provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
-            self.entries.removeValue(forKey: uuid)
-            // Appel jamais arrivé (appelant qui raccroche avant, réseau...) : appel manqué,
-            // sauf refus par l'utilisateur ou autre appel en cours (comme sur Android).
-            if !entry.endedLocally && PJSIPGetActiveCallCount() == 0 {
-                MissedCallNotifier.shared.show(callerId: entry.callerId)
-            }
-            PJSIPEngine.shared.pushCallSettled()
+            self?.expirePushCall(uuid, reason: .failed, why: "no SIP INVITE \(Int(self?.inviteTimeout ?? 0))s after push")
         }
+    }
+
+    /// Enregistrement SIP réussi. Le PBX envoie l'INVITE dès qu'il voit l'enregistrement
+    /// (en quelques dizaines de ms) : sans INVITE peu après, l'appelant a raccroché pendant
+    /// le réveil et le PBX n'enverra plus rien. On arrête alors la sonnerie CallKit sans
+    /// attendre `inviteTimeout`.
+    func sipRegistered() {
+        let pending = entries.values.filter { $0.pjsipCallId == nil }.map { $0.uuid }
+        guard !pending.isEmpty else { return }
+        print("[CallKit] SIP registered, \(pending.count) push call(s) awaiting INVITE")
+        DispatchQueue.main.asyncAfter(deadline: .now() + inviteAfterRegisterTimeout) { [weak self] in
+            guard let self = self else { return }
+            for uuid in pending {
+                self.expirePushCall(uuid, reason: .unanswered,
+                                    why: "no SIP INVITE \(Int(self.inviteAfterRegisterTimeout))s after registration")
+            }
+        }
+    }
+
+    /// Termine un appel annoncé par push dont l'INVITE n'est jamais arrivé.
+    private func expirePushCall(_ uuid: UUID, reason: CXCallEndedReason, why: String) {
+        guard let entry = entries[uuid], entry.pjsipCallId == nil else { return }
+        print("[CallKit] Push call \(uuid) ended: \(why)")
+        entry.pendingAnswer?.fail()
+        if !entry.endedLocally {
+            provider.reportCall(with: uuid, endedAt: nil, reason: reason)
+        }
+        entries.removeValue(forKey: uuid)
+        // Appel jamais arrivé (appelant qui raccroche avant, réseau...) : appel manqué,
+        // sauf refus par l'utilisateur ou autre appel en cours (comme sur Android).
+        if !entry.endedLocally && PJSIPGetActiveCallCount() == 0 {
+            MissedCallNotifier.shared.show(callerId: entry.callerId)
+        }
+        PJSIPEngine.shared.pushCallSettled()
     }
 
     /// État des appels CallKit, pour le journal.

@@ -174,8 +174,8 @@ class VoipFirebaseService : FirebaseMessagingService() {
 
         /**
          * Indique si cet INVITE correspond au push en attente (et le consomme si oui).
-         * 1. Si l'INVITE porte X-Push-Call-Id et le push un callId : comparaison exacte.
-         * 2. Sinon (serveur pas encore modifié) : comparaison du numéro de l'appelant,
+         * 1. X-Push-Call-Id de l'INVITE égal au callId du push : même appel.
+         * 2. Sinon (identifiant absent ou différent) : comparaison du numéro de l'appelant,
          *    dans la fenêtre de 15 s. Si l'un des numéros est inconnu, on accepte.
          */
         @JvmStatic
@@ -183,10 +183,15 @@ class VoipFirebaseService : FirebaseMessagingService() {
             if (!isWaitingForInvite) return false
             val p = pendingPush ?: return false
             val headerId = invitePushCallId?.trim().orEmpty()
-            val matched = if (headerId.isNotEmpty() && p.pushCallId.isNotEmpty()) {
-                headerId == p.pushCallId
-            } else {
+            // Identifiant égal : même appel. Sinon (absent, ou différent car le serveur de
+            // push et le PBX ne génèrent pas le même identifiant), on compare le numéro de
+            // l'appelant : l'app ne gère qu'un appel à la fois, et un INVITE non relié au push
+            // déclencherait à tort la notification d'appel manqué (même règle que sur iOS).
+            val sameId = headerId.isNotEmpty() && headerId == p.pushCallId
+            val matched = sameId ||
                 CallerNumbers.match(p.callerNumber, inviteCallerNumber.orEmpty(), acceptIfUnknown = true)
+            if (!sameId && headerId.isNotEmpty() && p.pushCallId.isNotEmpty()) {
+                Log.w(TAG, "matchInvite: X-Push-Call-Id $headerId differs from push callId ${p.pushCallId}")
             }
             Log.i(
                 TAG,
