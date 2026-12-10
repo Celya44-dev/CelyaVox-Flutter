@@ -46,6 +46,7 @@ class HealthMethodChannel(
                 "getHealthSnapshot" -> result.success(snapshot())
                 "getCallQualityHistory" -> result.success(CallQualityStore.list(ctx))
                 "forceRegister" -> forceRegister(result)
+                "dumpNativeLogs" -> dumpNativeLogs(result)
                 "openHealthSetting" -> {
                     val action = call.argument<String>("action").orEmpty()
                     result.success(openSetting(action))
@@ -56,6 +57,38 @@ class HealthMethodChannel(
             Log.e(TAG, "Health call failed: ${call.method}", e)
             result.error("health_error", e.message, null)
         }
+    }
+
+    /**
+     * Copie le journal Android (logcat) de l'app dans le cache et renvoie son chemin.
+     * Une app ne lit que ses propres logs, y compris ceux des process précédents
+     * (ex. process réveillé par un push) tant qu'ils sont dans le tampon système.
+     */
+    private fun dumpNativeLogs(result: MethodChannel.Result) {
+        Thread {
+            val outcome = try {
+                val file = java.io.File(ctx.cacheDir, "celyavox_logcat.txt")
+                val process = ProcessBuilder(
+                    "logcat", "-d", "-v", "threadtime", "-b", "main,system,crash"
+                )
+                    .redirectErrorStream(true)
+                    .redirectOutput(file)
+                    .start()
+                if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    process.destroy()
+                }
+                Result.success(file.absolutePath)
+            } catch (e: Exception) {
+                Log.e(TAG, "logcat dump failed", e)
+                Result.failure(e)
+            }
+            activity.runOnUiThread {
+                outcome.fold(
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.error("logcat_error", it.message, null) },
+                )
+            }
+        }.start()
     }
 
     // ----------------------------------------------------------- lecture

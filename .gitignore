@@ -32,3 +32,6 @@ key.properties
 android/local.properties
 
 .vscode/
+
+# Config locale (adresse support...) : ne pas versionner
+config/app_config.json

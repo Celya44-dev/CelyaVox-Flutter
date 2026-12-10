@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../health/health_page.dart';
+import '../health/health_service.dart';
 import '../log/app_logger.dart';
 import '../provisioning/provisioning_channel.dart';
 import '../provisioning/provisioning_page.dart';
@@ -39,6 +40,8 @@ class _SettingsPageState extends State<SettingsPage> {
       if (dumpFile != null) {
         paths.add(dumpFile.path);
       }
+      final nativeLogs = await HealthService.instance.nativeLogFile();
+      if (nativeLogs != null) paths.add(nativeLogs);
       await ReportMailer.send(
         subject: 'CelyaVox - Logs + Dump provisioning',
         body: 'Logs CelyaVox et dump provisioning en pièces jointes.',

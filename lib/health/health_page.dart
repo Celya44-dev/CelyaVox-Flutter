@@ -145,6 +145,8 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
       } catch (_) {
         // Rapport seul si les logs sont indisponibles.
       }
+      final nativeLogs = await HealthService.instance.nativeLogFile();
+      if (nativeLogs != null) paths.add(nativeLogs);
       if (!mounted) return;
       await ReportMailer.send(
         subject: 'CelyaVox - État de l\'application',

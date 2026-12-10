@@ -12,7 +12,7 @@ name: iOS Build
 #   IOS_ADHOC_PROFILE_BASE64      profil "Ad Hoc" de fr.celya.celyavoxFlutter, en base64
 #                                 (optionnel : sans lui, seul ipa-appstore est produit)
 # Variables :
-#   SUPPORT_EMAIL                 adresse des rapports (sinon config/app_config.json)
+#   SUPPORT_EMAIL                 adresse des rapports (obligatoire, jamais dans les sources)
 #   IOS_BUILD_NUMBER_OFFSET       optionnel, ajouté au numéro de run pour le n° de build
 
 on:
@@ -73,8 +73,14 @@ jobs:
         env:
           SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
         run: |
-          flutter build ios --release --no-codesign \
-            --dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL"
+          # Adresse des rapports : uniquement la variable GitHub SUPPORT_EMAIL
+          # (jamais dans les sources). Sans elle, on refuse de builder.
+          if [ -z "$SUPPORT_EMAIL" ]; then
+            echo "::error title=SUPPORT_EMAIL manquant::Définir la variable GitHub SUPPORT_EMAIL (Settings > Secrets and variables > Actions > Variables)"
+            exit 1
+          fi
+          DEFINES=(--dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL")
+          flutter build ios --release --no-codesign "${DEFINES[@]}"
 
   release:
     if: github.event_name != 'pull_request'
@@ -246,10 +252,17 @@ jobs:
         run: |
           BUILD_NUMBER=$(( ${{ github.run_number }} + ${BUILD_OFFSET:-0} ))
           echo "Numéro de build : $BUILD_NUMBER"
+          # Adresse des rapports : uniquement la variable GitHub SUPPORT_EMAIL
+          # (jamais dans les sources). Sans elle, on refuse de builder.
+          if [ -z "$SUPPORT_EMAIL" ]; then
+            echo "::error title=SUPPORT_EMAIL manquant::Définir la variable GitHub SUPPORT_EMAIL (Settings > Secrets and variables > Actions > Variables)"
+            exit 1
+          fi
+          DEFINES=(--dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL")
           flutter build ipa --release \
             --build-number="$BUILD_NUMBER" \
             --export-options-plist="$RUNNER_TEMP/ExportAppStore.plist" \
-            --dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL"
+            "${DEFINES[@]}"
           mkdir -p dist/appstore
           mv build/ios/ipa/*.ipa dist/appstore/
           ls -l dist/appstore

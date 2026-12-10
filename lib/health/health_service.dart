@@ -38,6 +38,17 @@ class HealthService {
     return HealthRules.build(raw, local);
   }
 
+  /// Journal natif Android (logcat de l'app) copié dans un fichier, pour les
+  /// rapports envoyés par mail. null sur iOS ou en cas d'échec.
+  Future<String?> nativeLogFile() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('dumpNativeLogs');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Version 2 : DNS du domaine SIP puis aller-retour d'un vrai REGISTER.
   Future<NetworkTestResult> runNetworkTest() async {
     final domain = await _safe(ProvisioningChannel.getSipDomain);

@@ -249,11 +249,15 @@ jobs:
         env:
           SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
         run: |
+          # Adresse des rapports : uniquement la variable GitHub SUPPORT_EMAIL
+          # (jamais dans les sources). Sans elle, on refuse de builder.
           if [ -z "$SUPPORT_EMAIL" ]; then
-            echo "::warning title=SUPPORT_EMAIL manquant::Variable GitHub SUPPORT_EMAIL non définie, l'envoi des rapports par mail sera désactivé"
+            echo "::error title=SUPPORT_EMAIL manquant::Définir la variable GitHub SUPPORT_EMAIL (Settings > Secrets and variables > Actions > Variables)"
+            exit 1
           fi
+          DEFINES=(--dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL")
           flutter build apk --release --android-skip-build-dependency-validation \
-            --dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL"
+            "${DEFINES[@]}"
         working-directory: ./
 
       - name: Find and verify APK after build
@@ -299,10 +303,21 @@ jobs:
 
       - name: Build App Bundle (release)
         if: env.ANDROID_KEYSTORE_BASE64 != ''
-        working-directory: android
+        working-directory: ./
+        env:
+          SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
         run: |
           set -o pipefail
-          ./gradlew --no-daemon app:bundleRelease --stacktrace | tee ../build/gradle_bundle.log
+          # Via flutter (et non ./gradlew bundleRelease) pour compiler SUPPORT_EMAIL dans l'AAB.
+          # Adresse des rapports : uniquement la variable GitHub SUPPORT_EMAIL
+          # (jamais dans les sources). Sans elle, on refuse de builder.
+          if [ -z "$SUPPORT_EMAIL" ]; then
+            echo "::error title=SUPPORT_EMAIL manquant::Définir la variable GitHub SUPPORT_EMAIL (Settings > Secrets and variables > Actions > Variables)"
+            exit 1
+          fi
+          DEFINES=(--dart-define=SUPPORT_EMAIL="$SUPPORT_EMAIL")
+          flutter build appbundle --release --android-skip-build-dependency-validation \
+            "${DEFINES[@]}" | tee build/gradle_bundle.log
 
       - name: Normalize AAB location
         if: env.ANDROID_KEYSTORE_BASE64 != ''

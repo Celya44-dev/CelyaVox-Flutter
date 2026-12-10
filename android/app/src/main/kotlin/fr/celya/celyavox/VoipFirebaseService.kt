@@ -101,6 +101,12 @@ class VoipFirebaseService : FirebaseMessagingService() {
     }
 
     private fun handleIncomingCallPush(pushCallId: String, callerId: String) {
+        logPowerState()
+        // Veille profonde (Doze) : sans wakelock, le CPU se rendort dès la fin de
+        // onMessageReceived, avant que l'enregistrement SIP (autre thread) et l'INVITE
+        // ne soient traités ; le délai d'appel manqué (Handler) est lui aussi figé.
+        // Le wakelock est tenu jusqu'à l'INVITE ou l'expiration du délai.
+        VoipFirebaseService.holdPushWakeLock(applicationContext, MISSED_CALL_DELAY_MS + 5_000L)
         // Mémorise le push : l'INVITE correspondant l'annulera (matchInvite).
         VoipFirebaseService.registerPendingPush(pushCallId, callerId)
         registerSipInBackground()
@@ -109,6 +115,29 @@ class VoipFirebaseService : FirebaseMessagingService() {
         // l'appel est signalé comme manqué. L'INVITE correspondant annule ce délai
         // (cancelInviteWaitFallback) ; un appel non décroché est alors signalé par callEnded.
         scheduleMissedCallIfNoInvite(callerId)
+    }
+
+    /** Diagnostic veille : Doze, exemption batterie, bucket de mise en veille de l'app. */
+    private fun logPowerState() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val bucket = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                (getSystemService(Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager)
+                    ?.appStandbyBucket?.toString() ?: "?"
+            } else {
+                "n/a"
+            }
+            Log.i(
+                TAG,
+                "Power state at push: deviceIdle=${pm.isDeviceIdleMode} " +
+                    "lightIdle=${if (Build.VERSION.SDK_INT >= 33) pm.isDeviceLightIdleMode else "n/a"} " +
+                    "interactive=${pm.isInteractive} " +
+                    "ignoringBatteryOptim=${pm.isIgnoringBatteryOptimizations(packageName)} " +
+                    "standbyBucket=$bucket"
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read power state", e)
+        }
     }
 
     private fun scheduleMissedCallIfNoInvite(callerId: String) {
@@ -218,6 +247,44 @@ class VoipFirebaseService : FirebaseMessagingService() {
             fallbackRunnable?.let { fallbackHandler.removeCallbacks(it) }
             fallbackRunnable = null
             pendingPush = null
+            releasePushWakeLock("invite received")
+        }
+
+        /** Wakelock tenu entre le push et l'INVITE (voir handleIncomingCallPush). */
+        private var pushWakeLock: PowerManager.WakeLock? = null
+
+        @JvmStatic
+        @Synchronized
+        fun holdPushWakeLock(context: Context, timeoutMs: Long) {
+            try {
+                pushWakeLock?.takeIf { it.isHeld }?.release()
+                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                pushWakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "celyavox:push_invite_wait"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(timeoutMs)
+                }
+                Log.i(TAG, "Push wake lock held for ${timeoutMs}ms")
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to hold push wake lock", e)
+            }
+        }
+
+        @JvmStatic
+        @Synchronized
+        fun releasePushWakeLock(reason: String) {
+            val lock = pushWakeLock ?: return
+            pushWakeLock = null
+            try {
+                if (lock.isHeld) {
+                    lock.release()
+                    Log.i(TAG, "Push wake lock released ($reason)")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error releasing push wake lock", e)
+            }
         }
 
         @JvmStatic
@@ -229,7 +296,11 @@ class VoipFirebaseService : FirebaseMessagingService() {
             lateinit var wrapped: Runnable
             wrapped = Runnable {
                 if (fallbackRunnable === wrapped) fallbackRunnable = null
-                runnable.run()
+                try {
+                    runnable.run()
+                } finally {
+                    releasePushWakeLock("no invite timeout")
+                }
             }
             fallbackRunnable = wrapped
             fallbackHandler.postDelayed(wrapped, delayMs)
