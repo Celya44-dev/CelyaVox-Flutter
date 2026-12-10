@@ -9,7 +9,10 @@ import android.provider.Settings
 import android.widget.Button
 import android.widget.Toast
 import android.util.Log
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class FullScreenIntentSettingsActivity : AppCompatActivity() {
 
@@ -20,7 +23,15 @@ class FullScreenIntentSettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.d(TAG, "onCreate")
+        // Bord à bord (imposé sous Android 15, minimum de l'app) : le contenu évite les
+        // barres système grâce aux encarts.
         setContentView(R.layout.activity_full_screen_intent_gate)
+        val root = findViewById<View>(android.R.id.content)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         findViewById<Button>(R.id.full_screen_settings_button).setOnClickListener {
             Log.d(TAG, "Settings button clicked")
             openFullScreenIntentSettings()

@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import 'health/health_store.dart';
 import 'provisioning/provisioning_page.dart';
@@ -21,6 +22,13 @@ final VoipEngine voipEngine = const VoipEngine();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   print('[MAIN] Starting app...');
+
+  // Affichage bord à bord sur toutes les versions d'Android (imposé à partir
+  // d'Android 15 / SDK 35) : les pages gèrent les encarts (SafeArea, AppBar,
+  // NavigationBar), le rendu est donc identique partout.
+  if (Platform.isAndroid) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
 
   // Wait for iOS platform channels to be registered by SceneDelegate
   // shared_preferences_foundation needs extra time to initialize

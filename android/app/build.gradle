@@ -23,7 +23,8 @@ android {
 
     defaultConfig {
         applicationId "fr.celya.celyavox"
-        minSdk 21
+        // Android 15 (API 35) minimum : installation refusée sur les versions antérieures.
+        minSdk 35
         targetSdk 36
         versionCode 4
         versionName "1.0.1"
@@ -62,7 +63,9 @@ android {
     buildTypes {
         release {
             shrinkResources false
-            minifyEnabled false
+            // R8 : réduction et obscurcissement du code (exigé par Google Play).
+            // Règles spécifiques (JNI PJSIP, réflexion) dans proguard-rules.pro.
+            minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release

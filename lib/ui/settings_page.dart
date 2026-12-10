@@ -174,61 +174,74 @@ class _SettingsPageState extends State<SettingsPage> {
     final error = Theme.of(context).colorScheme.error;
     return Scaffold(
       appBar: const CelyaAppBar(title: Text('Paramètres')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const SectionHeader('Apparence'),
-          Card(
-            child: SwitchListTile(
-              secondary: Icon(themeController.isDark ? Icons.dark_mode : Icons.light_mode),
-              title: const Text('Thème sombre'),
-              value: themeController.isDark,
-              onChanged: (_) => themeController.toggle(),
+      // Bord à bord : le bas de la liste ne passe pas sous la barre de navigation.
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const SectionHeader('Apparence'),
+            Card(
+              child: SwitchListTile(
+                secondary: Icon(themeController.isDark
+                    ? Icons.dark_mode
+                    : Icons.light_mode),
+                title: const Text('Thème sombre'),
+                value: themeController.isDark,
+                onChanged: (_) => themeController.toggle(),
+              ),
             ),
-          ),
-          const SectionHeader('Diagnostic'),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.monitor_heart_outlined),
-                  title: const Text('État de l\'application'),
-                  subtitle: const Text('Permissions, push, compte SIP et réseau'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const HealthPage()),
+            const SectionHeader('Diagnostic'),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.monitor_heart_outlined),
+                    title: const Text('État de l\'application'),
+                    subtitle:
+                        const Text('Permissions, push, compte SIP et réseau'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const HealthPage()),
+                    ),
                   ),
-                ),
-                const Divider(indent: 16, endIndent: 16),
-                ListTile(
-                  leading: const Icon(Icons.receipt_long),
-                  title: const Text('Dump provisioning'),
-                  subtitle: const Text('Afficher la configuration reçue'),
-                  trailing: _loadingDump ? _progress() : const Icon(Icons.chevron_right),
-                  onTap: _loadingDump ? null : _showDump,
-                ),
-                const Divider(indent: 16, endIndent: 16),
-                ListTile(
-                  leading: const Icon(Icons.share),
-                  title: const Text('Envoyer les logs'),
-                  subtitle: const Text('Par mail : logs de l\'application et dump provisioning'),
-                  trailing: _exportingLogs ? _progress() : const Icon(Icons.chevron_right),
-                  onTap: _exportingLogs ? null : _exportLogs,
-                ),
-              ],
+                  const Divider(indent: 16, endIndent: 16),
+                  ListTile(
+                    leading: const Icon(Icons.receipt_long),
+                    title: const Text('Dump provisioning'),
+                    subtitle: const Text('Afficher la configuration reçue'),
+                    trailing: _loadingDump
+                        ? _progress()
+                        : const Icon(Icons.chevron_right),
+                    onTap: _loadingDump ? null : _showDump,
+                  ),
+                  const Divider(indent: 16, endIndent: 16),
+                  ListTile(
+                    leading: const Icon(Icons.share),
+                    title: const Text('Envoyer les logs'),
+                    subtitle: const Text(
+                        'Par mail : logs de l\'application et dump provisioning'),
+                    trailing: _exportingLogs
+                        ? _progress()
+                        : const Icon(Icons.chevron_right),
+                    onTap: _exportingLogs ? null : _exportLogs,
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SectionHeader('Compte'),
-          Card(
-            child: ListTile(
-              leading: Icon(Icons.restart_alt, color: error),
-              title: Text('Reset provisioning', style: TextStyle(color: error)),
-              subtitle: const Text('Supprime la configuration du compte'),
-              trailing: _resetting ? _progress() : null,
-              onTap: _resetting ? null : _resetProvisioning,
+            const SectionHeader('Compte'),
+            Card(
+              child: ListTile(
+                leading: Icon(Icons.restart_alt, color: error),
+                title:
+                    Text('Reset provisioning', style: TextStyle(color: error)),
+                subtitle: const Text('Supprime la configuration du compte'),
+                trailing: _resetting ? _progress() : null,
+                onTap: _resetting ? null : _resetProvisioning,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

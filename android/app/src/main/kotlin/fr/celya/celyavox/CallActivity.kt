@@ -185,14 +185,14 @@ class CallActivity : AppCompatActivity() {
         LinearLayout.LayoutParams.WRAP_CONTENT
     )
 
-    /** Barres système transparentes : le dégradé occupe tout l'écran (edge-to-edge). */
+    /**
+     * Le dégradé occupe tout l'écran (bord à bord). Sous Android 15 (minimum de l'app),
+     * c'est le comportement imposé et les barres système sont transparentes : on ne
+     * fixe aucune couleur (Window.setStatusBarColor / setNavigationBarColor sont
+     * obsolètes depuis Android 15). On choisit seulement des icônes claires (fond
+     * sombre). Les encarts sont gérés dans buildContentView().
+     */
     private fun applySystemBars() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        @Suppress("DEPRECATION")
-        run {
-            window.statusBarColor = Color.TRANSPARENT
-            window.navigationBarColor = Color.TRANSPARENT
-        }
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false

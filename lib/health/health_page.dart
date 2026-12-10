@@ -185,55 +185,63 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
                     )
                   : const CircularProgressIndicator(),
             )
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  _GlobalCard(snapshot: snap),
-                  for (final section in HealthSection.values)
-                    if (snap.inSection(section).isNotEmpty) ...[
-                      SectionHeader(section.title),
-                      Card(
-                        child: Column(
-                          children: [
-                            for (final (i, check) in snap.inSection(section).indexed) ...[
-                              if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
-                              _CheckTile(check: check, onAction: _runAction),
+          // Bord à bord : le bas de la liste ne passe pas sous la barre de navigation.
+          : SafeArea(
+              top: false,
+              child: RefreshIndicator(
+                onRefresh: _refresh,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _GlobalCard(snapshot: snap),
+                    for (final section in HealthSection.values)
+                      if (snap.inSection(section).isNotEmpty) ...[
+                        SectionHeader(section.title),
+                        Card(
+                          child: Column(
+                            children: [
+                              for (final (i, check)
+                                  in snap.inSection(section).indexed) ...[
+                                if (i > 0)
+                                  const Divider(
+                                      height: 1, indent: 16, endIndent: 16),
+                                _CheckTile(check: check, onAction: _runAction),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
-                  const SectionHeader('Test réseau'),
-                  _NetworkTestCard(
-                    result: _networkTest,
-                    testing: _testing,
-                    onRun: _runNetworkTest,
-                  ),
-                  const SectionHeader('Qualité des derniers appels'),
-                  _CallQualityCard(calls: _calls, onTap: _showCall),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: _exporting ? null : _export,
-                    icon: _exporting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.share),
-                    label: const Text('Envoyer le rapport'),
-                  ),
-                  const SizedBox(height: 24),
-                ],
+                      ],
+                    const SectionHeader('Test réseau'),
+                    _NetworkTestCard(
+                      result: _networkTest,
+                      testing: _testing,
+                      onRun: _runNetworkTest,
+                    ),
+                    const SectionHeader('Qualité des derniers appels'),
+                    _CallQualityCard(calls: _calls, onTap: _showCall),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _exporting ? null : _export,
+                      icon: _exporting
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.share),
+                      label: const Text('Envoyer le rapport'),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                ),
               ),
             ),
     );
   }
 }
 
-Color _statusColor(BuildContext context, HealthStatus status) => switch (status) {
+Color _statusColor(BuildContext context, HealthStatus status) =>
+    switch (status) {
       HealthStatus.ok => Colors.green.shade600,
       HealthStatus.warning => Colors.orange.shade700,
       HealthStatus.critical => Theme.of(context).colorScheme.error,
@@ -269,11 +277,14 @@ class _GlobalCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(status.label,
-                      style: theme.textTheme.titleLarge?.copyWith(color: color)),
+                      style:
+                          theme.textTheme.titleLarge?.copyWith(color: color)),
                   const SizedBox(height: 4),
-                  Text('Mis à jour le ${HealthRules.formatDate(snapshot.generatedAt)}',
+                  Text(
+                      'Mis à jour le ${HealthRules.formatDate(snapshot.generatedAt)}',
                       style: theme.textTheme.bodySmall),
-                  Text(snapshot.device.summary, style: theme.textTheme.bodySmall),
+                  Text(snapshot.device.summary,
+                      style: theme.textTheme.bodySmall),
                 ],
               ),
             ),
@@ -295,13 +306,15 @@ class _CheckTile extends StatelessWidget {
     final theme = Theme.of(context);
     final action = check.action;
     return ListTile(
-      leading: Icon(_statusIcon(check.status), color: _statusColor(context, check.status)),
+      leading: Icon(_statusIcon(check.status),
+          color: _statusColor(context, check.status)),
       title: Text(check.title),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SelectableText(check.rawValue,
-              style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
+              style:
+                  theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
           if (check.message != null) Text(check.message!),
         ],
       ),
@@ -316,7 +329,8 @@ class _CheckTile extends StatelessWidget {
 }
 
 class _NetworkTestCard extends StatelessWidget {
-  const _NetworkTestCard({required this.result, required this.testing, required this.onRun});
+  const _NetworkTestCard(
+      {required this.result, required this.testing, required this.onRun});
 
   final NetworkTestResult? result;
   final bool testing;
@@ -333,7 +347,8 @@ class _NetworkTestCard extends StatelessWidget {
           if (r == null)
             const ListTile(
               title: Text('Non lancé'),
-              subtitle: Text('Mesure le DNS du domaine SIP et l\'aller-retour d\'un REGISTER. '
+              subtitle: Text(
+                  'Mesure le DNS du domaine SIP et l\'aller-retour d\'un REGISTER. '
                   'Au-delà de 3 s au total, un appel reçu par push peut être manqué.'),
             )
           else if (r.refusal != null)
@@ -346,12 +361,14 @@ class _NetworkTestCard extends StatelessWidget {
             for (final step in r.steps)
               ListTile(
                 dense: true,
-                leading: Icon(_statusIcon(step.status), color: _statusColor(context, step.status)),
+                leading: Icon(_statusIcon(step.status),
+                    color: _statusColor(context, step.status)),
                 title: Text(step.durationMs == null
                     ? step.name
                     : '${step.name} · ${step.durationMs} ms'),
                 subtitle: SelectableText(step.detail,
-                    style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(fontFamily: 'monospace')),
               ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -385,7 +402,8 @@ class _CallQualityCard extends StatelessWidget {
       return const Card(
         child: ListTile(
           title: Text('Aucun appel mesuré'),
-          subtitle: Text('Les appels de plus de 10 secondes apparaîtront ici (10 au maximum).'),
+          subtitle: Text(
+              'Les appels de plus de 10 secondes apparaîtront ici (10 au maximum).'),
         ),
       );
     }
@@ -395,10 +413,12 @@ class _CallQualityCard extends StatelessWidget {
           for (final (i, call) in calls.indexed) ...[
             if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
             ListTile(
-              leading: Icon(_statusIcon(call.status), color: _statusColor(context, call.status)),
+              leading: Icon(_statusIcon(call.status),
+                  color: _statusColor(context, call.status)),
               title: Text('${HealthRules.formatDate(call.endedAt)} · '
                   '${call.incoming ? 'entrant' : 'sortant'} · ${call.durationSec} s'),
-              subtitle: Text('${call.worstMeasure} · ${call.codec.isEmpty ? '–' : call.codec}'
+              subtitle: Text(
+                  '${call.worstMeasure} · ${call.codec.isEmpty ? '–' : call.codec}'
                   '${call.network == null ? '' : ' · ${call.network}'}'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => onTap(call),

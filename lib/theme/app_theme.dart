@@ -143,6 +143,17 @@ class CelyaColors extends ThemeExtension<CelyaColors> {
   }
 }
 
+/// Icônes claires dans les barres système (fond sombre : AppBar, écrans d'appel).
+/// Aucune couleur de barre n'est fixée : sous Android 15 (minimum de l'app), l'affichage
+/// est bord à bord et les barres sont transparentes. Fixer statusBarColor ou
+/// systemNavigationBarColor ferait appeler Window.setStatusBarColor /
+/// setNavigationBarColor, obsolètes depuis Android 15 (signalés par Google Play).
+const SystemUiOverlayStyle celyaLightSystemBars = SystemUiOverlayStyle(
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemNavigationBarIconBrightness: Brightness.light,
+);
+
 /// Thèmes clair et sombre de l'application.
 class AppTheme {
   AppTheme._();
@@ -184,7 +195,7 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
+        systemOverlayStyle: celyaLightSystemBars,
         titleTextStyle: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w600,

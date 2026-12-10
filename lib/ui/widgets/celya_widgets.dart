@@ -45,10 +45,7 @@ class CallGradientBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light.copyWith(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: Colors.transparent,
-      ),
+      value: celyaLightSystemBars,
       child: DecoratedBox(
         decoration: BoxDecoration(gradient: CelyaColors.of(context).callGradient),
         child: child,
