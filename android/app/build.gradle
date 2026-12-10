@@ -129,8 +129,20 @@ tasks.register("copyReleaseApk", Copy) {
     rename { "app-release.apk" }
 }
 
+// Idem pour l'AAB : `flutter build appbundle` le cherche dans build/app/outputs/bundle/release
+tasks.register("copyReleaseBundle", Copy) {
+    from("${buildDir}/outputs/bundle/release") {
+        include("*.aab")
+    }
+    into("${project.rootDir}/../build/app/outputs/bundle/release")
+    rename { "app-release.aab" }
+}
+
 afterEvaluate {
     tasks.named("assembleRelease") {
         finalizedBy("copyReleaseApk")
+    }
+    tasks.named("bundleRelease") {
+        finalizedBy("copyReleaseBundle")
     }
 }
