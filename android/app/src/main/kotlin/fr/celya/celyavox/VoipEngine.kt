@@ -367,6 +367,18 @@ class VoipEngine(
             Log.i(TAG, ">>> Playing OUTGOING ringback tone (440 Hz)")
             startOutgoingRingbackTone()
         } else {
+            // Sonnerie seulement si un appel entrant attend encore une réponse. L'écran
+            // Flutter "appel entrant" peut s'ouvrir en retard (app réveillée après un
+            // décroché sur l'écran plein écran) : sonner alors remettrait le mode audio
+            // en NORMAL en pleine communication, et le micro serait mal réglé.
+            val ringingCallIds = incomingCallIds.filter { it !in connectedCallIds }
+            if (ringingCallIds.isEmpty() || connectedCallIds.isNotEmpty()) {
+                Log.i(
+                    TAG,
+                    ">>> INCOMING ringtone skipped: incoming=$incomingCallIds connected=$connectedCallIds"
+                )
+                return
+            }
             // Play ringtone for incoming calls
             Log.i(TAG, ">>> Playing INCOMING ringtone")
             startIncomingRingtone()
@@ -691,6 +703,17 @@ class VoipEngine(
             }
             "call_connected" -> {
                 connectedCallIds.add(message)
+                // Toute sonnerie en cours s'arrête, et l'audio doit être en mode
+                // communication pendant l'appel quel que soit le chemin du décroché.
+                stopInAppRinging()
+                appContext?.let { ctx ->
+                    val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                        Log.w(TAG, "call_connected with audio mode ${audioManager.mode}; restoring communication mode")
+                        prepareCallAudio(ctx)
+                        sipEngine.refreshAudio()
+                    }
+                }
                 VoipConnectionService.markCallActive(message)
                 // Reset FCM wakeup flag since call is now accepted and active
                 VoipFirebaseService.setFcmWakeup(false)
