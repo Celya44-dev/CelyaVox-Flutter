@@ -97,6 +97,25 @@
             android:name=".VoipForegroundService"
             android:exported="false"
             android:foregroundServiceType="phoneCall" />
+
+        <!-- Android Auto : appli d'appels (CarCallingService). Sans cette déclaration,
+             Android Auto n'affiche pas les appels de l'app sur l'écran de la voiture. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+        <service
+            android:name=".CarCallingService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="CelyaVox">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.CALLING" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

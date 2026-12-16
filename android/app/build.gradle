@@ -119,6 +119,8 @@ dependencies {
     // Appels déclarés à Android (Android Auto, Bluetooth, montres) : CallsManager.
     // 1.0.0 : compilée avec Kotlin 1.8 (les versions suivantes exigent Kotlin 2.x).
     implementation "androidx.core:core-telecom:1.0.0"
+    // Android Auto : catégorie "appli d'appels" (1.7.0 : compatible Kotlin 1.9).
+    implementation "androidx.car.app:app:1.7.0"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
     implementation platform("com.google.firebase:firebase-bom:33.2.0")
     implementation "com.google.firebase:firebase-messaging"
