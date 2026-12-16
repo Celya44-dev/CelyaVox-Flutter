@@ -290,6 +290,21 @@ class _DialpadPageState extends State<DialpadPage> {
             ),
           ),
         );
+      } else if (event is SystemOutgoingCallEvent) {
+        // Rappel lancé par iOS (journal des appels, CarPlay) : écran d'appel sortant.
+        if (!mounted || !CallScreens.claim(event.callId)) return;
+        AppLogger.instance.log('>>> SYSTEM_OUTGOING_CALL: callId=${event.callId} number=${event.callerNumber}');
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => InCallPage(
+              engine: widget.engine,
+              callId: event.callId,
+              callerId: event.callerNumber,
+              callerNumber: event.callerNumber,
+              isOutgoing: true,
+            ),
+          ),
+        );
       } else if (event is NavigateToCallHistoryEvent) {
         if (!mounted) return;
         AppLogger.instance.log('NAVIGATE_TO_CALL_HISTORY event received');

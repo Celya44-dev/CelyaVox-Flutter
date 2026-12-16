@@ -7,19 +7,24 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.telecom.Connection
 import android.telecom.DisconnectCause
+import android.telecom.PhoneAccount
 import android.telecom.TelecomManager
 import android.util.Log
+
+private const val TAG = "VoipConnection"
 
 open class VoipConnection(
     private val context: Context,
     private val callId: String? = null,
-    private val callerId: String? = null
+    private val callerId: String? = null,
+    callerNumber: String? = null
 ) : Connection() {
 
     private val audioManager: AudioManager =
@@ -43,7 +48,39 @@ open class VoipConnection(
         if (!callerId.isNullOrEmpty()) {
             setCallerDisplayName(callerId, TelecomManager.PRESENTATION_ALLOWED)
         }
+        // Numéro de l'appelant : affiché par le système (bannière, Android Auto, journal).
+        if (!callerNumber.isNullOrBlank()) {
+            setAddress(
+                Uri.fromParts(PhoneAccount.SCHEME_TEL, callerNumber, null),
+                TelecomManager.PRESENTATION_ALLOWED
+            )
+        }
+        connectionCapabilities = connectionCapabilities or CAPABILITY_MUTE
         setInitializing()
+    }
+
+    /**
+     * Appel auto-géré : Telecom demande à l'appli d'afficher elle-même l'appel entrant.
+     * Notification d'appel (Répondre / Refuser), et écran d'appel si le téléphone est verrouillé.
+     */
+    override fun onShowIncomingCallUi() {
+        Log.i(TAG, "onShowIncomingCallUi callId=$callId")
+        CallNotification.showIncoming(context, callId.orEmpty(), callerId)
+    }
+
+    /** Bouton micro du système (ex. Android Auto) : coupe ou rétablit le micro. */
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        Log.i(TAG, "onMuteStateChanged isMuted=$isMuted callId=$callId")
+        audioManager.isMicrophoneMute = isMuted
+    }
+
+    /** La connexion est-elle en train de sonner ? */
+    fun isRingingNow(): Boolean = isRinging
+
+    /** Fin d'appel signalée par PJSIP : sonnerie coupée et audio remis comme avant l'appel. */
+    fun releaseNow() {
+        stopRinging()
+        stopAudio()
     }
 
 
@@ -89,7 +126,10 @@ open class VoipConnection(
 
     private fun startAudio() {
         if (previousMode != null) return
-        previousMode = audioManager.mode
+        // Décroché depuis l'écran d'appel : VoipEngine.prepareCallAudio() a déjà mis le mode
+        // communication. On ne le "restaure" pas en fin d'appel : retour au mode normal.
+        previousMode = audioManager.mode.takeIf { it != AudioManager.MODE_IN_COMMUNICATION }
+            ?: AudioManager.MODE_NORMAL
         previousSpeakerphone = audioManager.isSpeakerphoneOn
         previousMicMute = audioManager.isMicrophoneMute
 

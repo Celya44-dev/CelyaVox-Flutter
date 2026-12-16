@@ -26,6 +26,20 @@ class SceneDelegate: FlutterSceneDelegate {
       self.registerVoipChannel()
       self.registerVoipEventChannel()
     }
+
+    // App lancée par un rappel depuis le journal des appels / CarPlay.
+    for activity in connectionOptions.userActivities {
+      _ = CallKitManager.shared.handleStartCallActivity(activity)
+    }
+  }
+
+  /// Rappel depuis le journal des appels de l'iPhone ou CarPlay (INStartCallIntent),
+  /// app déjà lancée.
+  override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    if CallKitManager.shared.handleStartCallActivity(userActivity) {
+      return
+    }
+    super.scene(scene, continue: userActivity)
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {

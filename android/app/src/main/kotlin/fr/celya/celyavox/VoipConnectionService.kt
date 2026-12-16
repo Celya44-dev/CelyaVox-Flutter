@@ -1,8 +1,10 @@
 package fr.celya.celyavox
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
-import android.app.role.RoleManager
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.telecom.Connection
 import android.telecom.ConnectionRequest
@@ -30,7 +32,11 @@ class VoipConnectionService : ConnectionService() {
         }
         val callId = request.extras?.getString(EXTRA_CALL_ID)
         val callerId = request.extras?.getString(EXTRA_CALLER_ID)
-        val connection = createManagedConnection(callId, callerId, incoming = true)
+        val callerNumber = request.extras?.getString(EXTRA_CALLER_NUMBER)
+        val connection = createManagedConnection(callId, callerId, callerNumber, incoming = true)
+        // L'écran Flutter a pu lancer sa sonnerie avant la création de la connexion :
+        // une seule sonnerie, celle de la connexion.
+        VoipEngine.stopIncomingRingtone()
         connection.markRinging()
         registerConnection(callId, connection)
         return connection
@@ -47,7 +53,7 @@ class VoipConnectionService : ConnectionService() {
             return failedConnection(DisconnectCause.ERROR)
         }
         val callId = request.extras?.getString(EXTRA_CALL_ID)
-        val connection = createManagedConnection(callId, null, incoming = false)
+        val connection = createManagedConnection(callId, null, null, incoming = false)
         connection.markDialing()
         registerConnection(callId, connection)
         return connection
@@ -67,24 +73,55 @@ class VoipConnectionService : ConnectionService() {
     ) {
         super.onCreateIncomingConnectionFailed(connectionManagerPhoneAccount, request)
         Log.w(TAG, "Incoming connection failed for request: ${request.extras}")
+        // Android refuse l'appel (ex. un appel GSM déjà en cours) : on présente quand même
+        // l'appel avec l'écran d'appel de l'appli, comme sans Telecom.
+        val callId = request.extras?.getString(EXTRA_CALL_ID).orEmpty()
+        if (callId.isBlank()) return
+        try {
+            startActivity(
+                Intent(applicationContext, CallActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(CallActivity.EXTRA_CALL_ID, callId)
+                    putExtra(CallActivity.EXTRA_CALLER_ID, request.extras?.getString(EXTRA_CALLER_ID).orEmpty())
+                }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to launch CallActivity after Telecom refusal", e)
+        }
     }
 
     private fun failedConnection(code: Int): Connection {
         return Connection.createFailedConnection(DisconnectCause(code))
     }
 
-    private fun createManagedConnection(callId: String?, callerId: String?, incoming: Boolean): VoipConnection {
-        return object : VoipConnection(applicationContext, callId = callId, callerId = callerId) {
+    private fun createManagedConnection(
+        callId: String?,
+        callerId: String?,
+        callerNumber: String?,
+        incoming: Boolean,
+    ): VoipConnection {
+        return object : VoipConnection(
+            applicationContext,
+            callId = callId,
+            callerId = callerId,
+            callerNumber = callerNumber,
+        ) {
+            // Décroché depuis le système (ex. Android Auto, bouton du casque Bluetooth).
             override fun onAnswer() {
                 val id = callId ?: ""
                 Log.i(TAG, "ConnectionService onAnswer callId=$id")
+                // Audio préparé (mode communication, routage) AVANT que PJSIP ouvre le micro.
+                super.onAnswer()
                 val ok = engine.acceptCall(id)
                 Log.i(TAG, "ConnectionService onAnswer acceptCall result callId=$id ok=$ok")
-                super.onAnswer()
             }
 
+            // Refusé depuis le système (ex. Android Auto).
             override fun onReject() {
                 engine.hangupCall(callId ?: "")
+                CallNotification.cancel(applicationContext)
                 super.onReject()
                 unregisterConnection(callId)
             }
@@ -111,10 +148,11 @@ class VoipConnectionService : ConnectionService() {
 
     companion object {
         private const val TAG = "VoipConnectionService"
-        private const val PHONE_ACCOUNT_LABEL = "VoIP Self-Managed"
+        private const val PHONE_ACCOUNT_LABEL = "CelyaVox"
         const val PHONE_ACCOUNT_ID = "voip-self-managed"
         const val EXTRA_CALL_ID = "callId"
         const val EXTRA_CALLER_ID = "callerId"
+        const val EXTRA_CALLER_NUMBER = "callerNumber"
 
         private val connections = ConcurrentHashMap<String, VoipConnection>()
 
@@ -122,7 +160,8 @@ class VoipConnectionService : ConnectionService() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 return false
             }
-            if (!isSelfManagedRoleGranted(context)) {
+            if (!canManageOwnCalls(context)) {
+                Log.w(TAG, "MANAGE_OWN_CALLS not granted; PhoneAccount not registered")
                 return false
             }
             val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
@@ -155,12 +194,17 @@ class VoipConnectionService : ConnectionService() {
             Log.i(TAG, "Unregistered self-managed PhoneAccount: ${handle.id}")
         }
 
-        fun startIncomingCall(context: Context, callId: String, callerId: String?): Boolean {
+        fun startIncomingCall(
+            context: Context,
+            callId: String,
+            callerId: String?,
+            callerNumber: String? = null,
+        ): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 return false
             }
-            if (!isSelfManagedRoleGranted(context)) {
-                Log.w(TAG, "Skipping Telecom incoming call: role not granted")
+            if (!canManageOwnCalls(context)) {
+                Log.w(TAG, "Skipping Telecom incoming call: MANAGE_OWN_CALLS not granted")
                 return false
             }
             val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
@@ -171,9 +215,15 @@ class VoipConnectionService : ConnectionService() {
             val extras = android.os.Bundle().apply {
                 putString(EXTRA_CALL_ID, callId)
                 putString(EXTRA_CALLER_ID, callerId)
+                putString(EXTRA_CALLER_NUMBER, callerNumber)
             }
             return try {
+                // Compte d'appel déclaré au besoin (ex. process réveillé par un push).
+                if (telecomManager.getPhoneAccount(handle) == null) {
+                    registerSelfManaged(context)
+                }
                 telecomManager.addNewIncomingCall(handle, extras)
+                Log.i(TAG, "Telecom incoming call added callId=$callId")
                 true
             } catch (sec: SecurityException) {
                 Log.e(TAG, "PhoneAccount not registered; attempting re-register", sec)
@@ -189,35 +239,61 @@ class VoipConnectionService : ConnectionService() {
             }
         }
 
-        private fun isSelfManagedRoleGranted(context: Context): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                return false
-            }
-            return try {
-                val roleManager = context.getSystemService(RoleManager::class.java)
-                roleManager.isRoleHeld("android.app.role.SELF_MANAGED_CALLS")
-            } catch (e: Exception) {
-                Log.w(TAG, "RoleManager check failed", e)
-                false
+        /**
+         * Appels auto-gérés : seule la permission MANAGE_OWN_CALLS (accordée à l'installation)
+         * est nécessaire. Il n'existe pas de rôle Android "SELF_MANAGED_CALLS".
+         */
+        private fun canManageOwnCalls(context: Context): Boolean =
+            context.checkSelfPermission(Manifest.permission.MANAGE_OWN_CALLS) ==
+                PackageManager.PERMISSION_GRANTED
+
+        /** Une connexion Telecom sonne-t-elle pour cet appel ? (elle porte alors la sonnerie) */
+        @JvmStatic
+        fun isRinging(callId: String?): Boolean =
+            !callId.isNullOrBlank() && connections[callId]?.isRingingNow() == true
+
+        /** Une connexion Telecom sonne-t-elle (n'importe quel appel) ? */
+        @JvmStatic
+        fun isAnyRinging(): Boolean = connections.values.any { it.isRingingNow() }
+
+        /** Coupe la sonnerie de la connexion Telecom (l'appel continue de sonner chez l'appelant). */
+        @JvmStatic
+        fun silenceRinging(callId: String?) {
+            if (callId.isNullOrBlank()) {
+                connections.values.forEach { it.stopRingingNow() }
+            } else {
+                connections[callId]?.stopRingingNow()
             }
         }
 
-        fun markCallActive(callId: String) {
-            connections[callId]?.apply {
+        fun markCallActive(context: Context, callId: String, callerDisplay: String?) {
+            val connection = connections[callId]
+            connection?.apply {
                 onCallConnected()
                 setActive()
             }
             PjsipEngine.instance.refreshAudio()
+            if (connection != null) {
+                CallNotification.showOngoing(context, callId, callerDisplay)
+                // Décroché ailleurs (ex. Android Auto) : l'écran d'appel encore ouvert se ferme.
+                context.sendBroadcast(Intent(ACTION_CALL_ANSWERED).setPackage(context.packageName))
+            }
         }
 
-        fun markCallEnded(callId: String) {
-            connections[callId]?.apply {
-                stopRingingNow()
+        fun markCallEnded(context: Context, callId: String) {
+            val connection = connections.remove(callId)
+            connection?.apply {
+                releaseNow()
                 setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
                 destroy()
             }
-            connections.remove(callId)
+            if (connection != null || connections.isEmpty()) {
+                CallNotification.cancel(context)
+            }
         }
+
+        /** Appel décroché (diffusé à l'écran d'appel pour qu'il se ferme). */
+        const val ACTION_CALL_ANSWERED = "fr.celya.celyavox.ACTION_CALL_ANSWERED"
 
         @JvmStatic
         fun registerConnection(callId: String?, connection: VoipConnection) {

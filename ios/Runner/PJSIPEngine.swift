@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Flutter
 import CallKit
+import Intents
 import AVFoundation
 import UserNotifications
 import os
@@ -191,6 +192,11 @@ class PJSIPEngine {
 
     /// Appels raccrochés / refusés depuis le téléphone : pas de notification d'appel manqué.
     private var locallyEndedCalls = Set<Int>()
+
+    /// Rappel lancé par iOS (journal des appels, CarPlay) en attente de l'enregistrement SIP.
+    private var pendingSystemDial: (number: String, uuid: UUID)?
+    /// Délai maximal d'attente de l'enregistrement SIP avant d'abandonner un rappel.
+    private let systemDialRegisterTimeout: TimeInterval = 15
 
     init() {
         print("[PJSIPEngine] Initializing...")
@@ -432,6 +438,18 @@ class PJSIPEngine {
         if registered {
             CallKitManager.shared.sipRegistered()
         }
+
+        // Rappel depuis le journal des appels / CarPlay en attente de l'enregistrement.
+        if let pending = pendingSystemDial {
+            if registered {
+                pendingSystemDial = nil
+                dialSystemCall(number: pending.number, uuid: pending.uuid)
+            } else if statusCode >= 300 {
+                print("[PJSIPEngine] System dial abandoned: registration failed (\(statusCode))")
+                pendingSystemDial = nil
+                CallKitManager.shared.outgoingCallFailed(uuid: pending.uuid)
+            }
+        }
     }
 
     private func handleIncomingCall(callId: Int, remoteInfo: String, sipCallId: String, pushCallId: String) {
@@ -597,29 +615,102 @@ class PJSIPEngine {
 
     // MARK: - Call Management
 
+    /// Appel sortant lancé depuis l'app (Flutter) : appel SIP, puis signalé à CallKit
+    /// (affichage CarPlay / écran verrouillé, audio géré par iOS).
     func makeCall(to number: String) -> String {
+        guard let callId = placeSipCall(to: number) else { return "-1" }
+        CallKitManager.shared.reportOutgoingSipCall(pjsipCallId: callId, number: dialedUser(number))
+        return String(callId)
+    }
+
+    /// Lance l'appel SIP ; retourne le numéro d'appel PJSIP, ou nil en cas d'échec.
+    private func placeSipCall(to number: String) -> Int? {
         print("[PJSIPEngine] Making call to: \(number)")
 
         guard isInitialized else {
             print("[PJSIPEngine] ❌ Engine not initialized")
-            return "-1"
+            return nil
         }
 
         let callId = PJSIPMakeCall(number)
 
         if callId >= 0 {
             print("[PJSIPEngine] ✓ Call initiated, call ID: \(callId)")
-            // Flutter envoie "101@domaine" (ou "sip:101@domaine") : on n'affiche que le numéro.
-            let dialed = number.hasPrefix("sip:") ? String(number.dropFirst(4)) : number
-            let user = dialed.split(separator: "@", maxSplits: 1).first.map(String.init) ?? dialed
+            let user = dialedUser(number)
             let caller = CallerParts(display: user, name: "", number: user)
             calls[Int(callId)] = CallInfo(callId: Int(callId), caller: caller, isIncoming: false)
             VoipEventBridge.shared.emit(["type": "outgoing_call", "callId": String(callId)])
-            return String(callId)
+            return Int(callId)
         } else {
             print("[PJSIPEngine] ❌ PJSIPMakeCall failed")
-            return "-1"
+            return nil
         }
+    }
+
+    /// Flutter envoie "101@domaine" (ou "sip:101@domaine") : on ne garde que le numéro.
+    private func dialedUser(_ number: String) -> String {
+        let dialed = number.hasPrefix("sip:") ? String(number.dropFirst(4)) : number
+        return dialed.split(separator: "@", maxSplits: 1).first.map(String.init) ?? dialed
+    }
+
+    // MARK: - Rappel lancé par iOS (journal des appels, CarPlay)
+
+    /// Appel demandé par iOS (CXStartCallAction déjà accepté par CallKit). L'app peut être
+    /// en arrière-plan et désenregistrée : on s'enregistre d'abord, puis on appelle.
+    func placeSystemCall(number: String, uuid: UUID) {
+        let provisioning = ProvisioningManagerStub.shared
+        guard provisioning.getUsername() != nil, provisioning.getPassword() != nil,
+              provisioning.getDomain() != nil else {
+            print("[PJSIPEngine] System dial failed: missing provisioning data")
+            CallKitManager.shared.outgoingCallFailed(uuid: uuid)
+            return
+        }
+        if isRegistered && (lastRegistrationMessage?.hasPrefix("200") ?? false) {
+            dialSystemCall(number: number, uuid: uuid)
+            return
+        }
+        print("[PJSIPEngine] System dial to \(number): registering first")
+        pendingSystemDial = (number, uuid)
+        // Même enregistrement que pour un push : désenregistré automatiquement une fois
+        // l'appel terminé si l'app reste en arrière-plan.
+        registerForIncomingPush()
+        DispatchQueue.main.asyncAfter(deadline: .now() + systemDialRegisterTimeout) { [weak self] in
+            guard let self = self, self.pendingSystemDial?.uuid == uuid else { return }
+            print("[PJSIPEngine] System dial abandoned: not registered after \(Int(self.systemDialRegisterTimeout))s")
+            self.pendingSystemDial = nil
+            CallKitManager.shared.outgoingCallFailed(uuid: uuid)
+        }
+    }
+
+    /// Rappel annulé par l'utilisateur avant l'enregistrement SIP.
+    func cancelSystemCall(uuid: UUID) {
+        if pendingSystemDial?.uuid == uuid {
+            print("[PJSIPEngine] System dial cancelled before registration")
+            pendingSystemDial = nil
+            schedulePendingUnregisterCheck()
+        }
+    }
+
+    private func dialSystemCall(number: String, uuid: UUID) {
+        let target: String
+        if number.contains("@") {
+            target = number
+        } else {
+            let domain = ProvisioningManagerStub.shared.getDomain() ?? ""
+            target = domain.isEmpty ? number : "\(number)@\(domain)"
+        }
+        guard let callId = placeSipCall(to: target) else {
+            CallKitManager.shared.outgoingCallFailed(uuid: uuid)
+            schedulePendingUnregisterCheck()
+            return
+        }
+        CallKitManager.shared.attachOutgoingSipCall(uuid: uuid, pjsipCallId: callId)
+        // Flutter (s'il est lancé) ouvre son écran d'appel sortant.
+        VoipEventBridge.shared.emit([
+            "type": "system_outgoing_call",
+            "callId": String(callId),
+            "callerNumber": dialedUser(number),
+        ])
     }
 
     func acceptCall(callId: String) -> Bool {
@@ -779,6 +870,10 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         let uuid: UUID
         var pjsipCallId: Int?
         var callerId: String
+        /// Numéro de l'appelant / de l'appelé : identifiant CallKit (rappel depuis le journal).
+        var number: String
+        /// Appel sortant (lancé depuis l'app ou depuis le journal des appels / CarPlay).
+        let isOutgoing: Bool
         var connected = false
         /// L'utilisateur a décroché avant l'arrivée de l'INVITE.
         var pendingAnswer: CXAnswerCallAction?
@@ -790,11 +885,14 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         let pushCallerNumber: String
         let createdAt = Date()
 
-        init(uuid: UUID, pjsipCallId: Int?, callerId: String,
+        init(uuid: UUID, pjsipCallId: Int?, callerId: String, number: String = "",
+             isOutgoing: Bool = false,
              pushCallId: String = "", pushCallerNumber: String = "") {
             self.uuid = uuid
             self.pjsipCallId = pjsipCallId
             self.callerId = callerId
+            self.number = number
+            self.isOutgoing = isOutgoing
             self.pushCallId = pushCallId
             self.pushCallerNumber = pushCallerNumber
         }
@@ -833,12 +931,12 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         // suffit à respecter l'obligation de signaler chaque push VoIP.
         let now = Date()
         let shown = entries.values
-            .filter { $0.pjsipCallId != nil && now.timeIntervalSince($0.createdAt) <= sipCallPushWindow }
+            .filter { !$0.isOutgoing && $0.pjsipCallId != nil && now.timeIntervalSince($0.createdAt) <= sipCallPushWindow }
             .sorted { $0.createdAt < $1.createdAt }
         if let existing = bestMatch(shown, pushCallId: trimmedPushCallId, callerNumber: pushCallerNumber) {
             print("[CallKit] Push \(trimmedPushCallId) for call already shown \(existing.uuid) " +
                   "(SIP call \(existing.pjsipCallId ?? -1)), no second call")
-            provider.reportNewIncomingCall(with: existing.uuid, update: makeUpdate(callerId: existing.callerId)) { error in
+            provider.reportNewIncomingCall(with: existing.uuid, update: makeUpdate(entry: existing)) { error in
                 if let error = error {
                     print("[CallKit] Re-report of existing call: \(error.localizedDescription) (expected)")
                 }
@@ -849,12 +947,13 @@ final class CallKitManager: NSObject, CXProviderDelegate {
 
         let uuid = UUID()
         let entry = Entry(uuid: uuid, pjsipCallId: nil, callerId: callerId,
+                          number: CallerNumbers.dialable(callerId),
                           pushCallId: trimmedPushCallId,
                           pushCallerNumber: pushCallerNumber)
         entries[uuid] = entry
         print("[CallKit] Reporting push call \(uuid) pushCallId=\(pushCallId) caller=\"\(callerId)\"")
 
-        provider.reportNewIncomingCall(with: uuid, update: makeUpdate(callerId: callerId)) { [weak self] error in
+        provider.reportNewIncomingCall(with: uuid, update: makeUpdate(entry: entry)) { [weak self] error in
             if let error = error {
                 // Ex. "Ne pas déranger", appel bloqué, appel déjà en cours.
                 print("[CallKit] reportNewIncomingCall failed: \(error.localizedDescription)")
@@ -877,7 +976,7 @@ final class CallKitManager: NSObject, CXProviderDelegate {
     /// le réveil et le PBX n'enverra plus rien. On arrête alors la sonnerie CallKit sans
     /// attendre `inviteTimeout`.
     func sipRegistered() {
-        let pending = entries.values.filter { $0.pjsipCallId == nil }.map { $0.uuid }
+        let pending = entries.values.filter { !$0.isOutgoing && $0.pjsipCallId == nil }.map { $0.uuid }
         guard !pending.isEmpty else { return }
         print("[CallKit] SIP registered, \(pending.count) push call(s) awaiting INVITE")
         DispatchQueue.main.asyncAfter(deadline: .now() + inviteAfterRegisterTimeout) { [weak self] in
@@ -920,7 +1019,7 @@ final class CallKitManager: NSObject, CXProviderDelegate {
     func hasPendingPushCall() -> Bool {
         let now = Date()
         return entries.values.contains {
-            $0.pjsipCallId == nil && now.timeIntervalSince($0.createdAt) <= inviteTimeout
+            !$0.isOutgoing && $0.pjsipCallId == nil && now.timeIntervalSince($0.createdAt) <= inviteTimeout
         }
     }
 
@@ -932,9 +1031,11 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         // INVITE attendu suite à un push : on l'associe à l'appel CallKit déjà affiché.
         if let entry = matchPendingPush(pushCallId: pushCallId, callerNumber: callerNumber) {
             entry.pjsipCallId = pjsipCallId
-            if !callerId.isEmpty {
-                entry.callerId = callerId
-                provider.reportCall(with: entry.uuid, updated: makeUpdate(callerId: callerId))
+            let inviteNumber = CallerNumbers.dialable(callerNumber)
+            if !callerId.isEmpty || !inviteNumber.isEmpty {
+                if !callerId.isEmpty { entry.callerId = callerId }
+                if !inviteNumber.isEmpty { entry.number = inviteNumber }
+                provider.reportCall(with: entry.uuid, updated: makeUpdate(entry: entry))
             }
             print("[CallKit] SIP call \(pjsipCallId) matched push call \(entry.uuid)")
             if entry.endedLocally {
@@ -954,10 +1055,11 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         // de ce même appel s'il arrive après l'INVITE (voir reportIncomingCallFromPush).
         let uuid = UUID()
         let entry = Entry(uuid: uuid, pjsipCallId: pjsipCallId, callerId: callerId,
+                          number: CallerNumbers.dialable(callerNumber),
                           pushCallId: pushCallId.trimmingCharacters(in: .whitespaces),
                           pushCallerNumber: CallerNumbers.digits(callerNumber))
         entries[uuid] = entry
-        provider.reportNewIncomingCall(with: uuid, update: makeUpdate(callerId: callerId)) { [weak self] error in
+        provider.reportNewIncomingCall(with: uuid, update: makeUpdate(entry: entry)) { [weak self] error in
             if let error = error {
                 print("[CallKit] reportNewIncomingCall failed: \(error.localizedDescription)")
                 self?.entries.removeValue(forKey: uuid)
@@ -970,6 +1072,9 @@ final class CallKitManager: NSObject, CXProviderDelegate {
     func sipCallConnected(pjsipCallId: Int) {
         guard let entry = entry(forSip: pjsipCallId) else { return }
         entry.connected = true
+        if entry.isOutgoing {
+            provider.reportOutgoingCall(with: entry.uuid, connectedAt: nil)
+        }
     }
 
     func sipCallEnded(pjsipCallId: Int, lastStatus: Int) {
@@ -980,6 +1085,9 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         let reason: CXCallEndedReason
         if entry.connected {
             reason = .remoteEnded
+        } else if entry.isOutgoing {
+            // Occupé, refusé, pas de réponse : "sans réponse" ; le reste : échec.
+            reason = [408, 480, 486, 487, 600, 603].contains(lastStatus) ? .unanswered : .failed
         } else if lastStatus == 487 {
             reason = .unanswered          // appelant a raccroché avant la réponse
         } else {
@@ -1011,13 +1119,92 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         let now = Date()
         let headerId = pushCallId.trimmingCharacters(in: .whitespaces)
         let pending = entries.values
-            .filter { $0.pjsipCallId == nil && now.timeIntervalSince($0.createdAt) <= inviteTimeout }
+            .filter { !$0.isOutgoing && $0.pjsipCallId == nil && now.timeIntervalSince($0.createdAt) <= inviteTimeout }
             .sorted { $0.createdAt < $1.createdAt }
 
         let match = bestMatch(pending, pushCallId: headerId, callerNumber: callerNumber)
         print("[CallKit] matchPendingPush header=\(headerId) number=\(callerNumber) " +
               "pending=\(pending.count) -> \(match?.uuid.uuidString ?? "none")")
         return match
+    }
+
+    // MARK: Appels sortants
+
+    /// Appel sortant lancé depuis l'app, déjà parti en SIP : signalé à CallKit pour
+    /// l'affichage (CarPlay, écran verrouillé) et la gestion audio par iOS.
+    /// Si CallKit refuse, l'appel continue sans CallKit (comme avant).
+    func reportOutgoingSipCall(pjsipCallId: Int, number: String) {
+        let uuid = UUID()
+        let entry = Entry(uuid: uuid, pjsipCallId: pjsipCallId, callerId: number,
+                          number: CallerNumbers.dialable(number), isOutgoing: true)
+        entries[uuid] = entry
+        let action = CXStartCallAction(call: uuid, handle: makeHandle(entry: entry))
+        callController.request(CXTransaction(action: action)) { [weak self] error in
+            if let error = error {
+                print("[CallKit] Outgoing call \(pjsipCallId) not shown by CallKit: \(error.localizedDescription)")
+                DispatchQueue.main.async { self?.entries.removeValue(forKey: uuid) }
+            } else {
+                print("[CallKit] Outgoing call \(pjsipCallId) reported to CallKit as \(uuid)")
+            }
+        }
+    }
+
+    /// Rappel demandé par iOS (journal des appels, CarPlay) via une NSUserActivity
+    /// INStartCallIntent. Retourne true si l'activité a été prise en charge.
+    func handleStartCallActivity(_ userActivity: NSUserActivity) -> Bool {
+        guard let intent = userActivity.interaction?.intent as? INStartCallIntent else { return false }
+        let raw = intent.contacts?.first?.personHandle?.value ?? ""
+        // Anciens appels enregistrés sous un nom ("Jean (101)") : on retrouve le numéro.
+        let number = CallerNumbers.dialable(raw)
+        guard !number.isEmpty else {
+            print("[CallKit] INStartCallIntent without dialable number (\(raw)), ignored")
+            return true
+        }
+        print("[CallKit] Call requested by iOS (recents / CarPlay) to \(number)")
+        startSystemCall(number: number)
+        return true
+    }
+
+    /// Appel sortant demandé par iOS : affiché par CallKit tout de suite, l'appel SIP part
+    /// dans provider(_:perform: CXStartCallAction) une fois l'app enregistrée.
+    private func startSystemCall(number: String) {
+        // Même demande reçue deux fois (scène et app) : un seul appel.
+        let now = Date()
+        if entries.values.contains(where: {
+            $0.isOutgoing && $0.number == number && now.timeIntervalSince($0.createdAt) < 3
+        }) {
+            print("[CallKit] System call to \(number) already in progress, duplicate request ignored")
+            return
+        }
+        let uuid = UUID()
+        let entry = Entry(uuid: uuid, pjsipCallId: nil, callerId: number,
+                          number: number, isOutgoing: true)
+        entries[uuid] = entry
+        let action = CXStartCallAction(call: uuid, handle: makeHandle(entry: entry))
+        callController.request(CXTransaction(action: action)) { [weak self] error in
+            if let error = error {
+                print("[CallKit] System call to \(number) refused by CallKit: \(error.localizedDescription)")
+                DispatchQueue.main.async { self?.entries.removeValue(forKey: uuid) }
+            }
+        }
+    }
+
+    /// L'appel SIP d'un rappel demandé par iOS est parti.
+    func attachOutgoingSipCall(uuid: UUID, pjsipCallId: Int) {
+        guard let entry = entries[uuid], !entry.endedLocally else {
+            print("[CallKit] System call \(uuid) already ended, hanging up SIP call \(pjsipCallId)")
+            PJSIPEngine.shared.hangupSipCall(pjsipCallId)
+            return
+        }
+        entry.pjsipCallId = pjsipCallId
+    }
+
+    /// Le rappel demandé par iOS n'a pas pu partir (pas d'enregistrement, échec SIP).
+    func outgoingCallFailed(uuid: UUID) {
+        guard let entry = entries.removeValue(forKey: uuid) else { return }
+        if !entry.endedLocally {
+            provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
+        }
     }
 
     // MARK: Flutter -> CallKit
@@ -1080,11 +1267,27 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         entry.pendingAnswer = nil
         if let pjsipCallId = entry.pjsipCallId {
             PJSIPEngine.shared.hangupSipCall(pjsipCallId)
+        } else if entry.isOutgoing {
+            // Rappel annulé avant le départ de l'appel SIP.
+            entries.removeValue(forKey: entry.uuid)
+            PJSIPEngine.shared.cancelSystemCall(uuid: entry.uuid)
         } else {
             // Refusé avant l'INVITE : il sera rejeté à son arrivée (handleIncomingSipCall).
             print("[CallKit] Declined before INVITE")
         }
         action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        guard let entry = entries[action.callUUID] else { action.fail(); return }
+        print("[CallKit] Start call action for \(action.callUUID), sipCall=\(entry.pjsipCallId.map(String.init) ?? "none")")
+        configureAudioSession()
+        action.fulfill()
+        provider.reportOutgoingCall(with: entry.uuid, startedConnectingAt: nil)
+        if entry.pjsipCallId == nil {
+            // Rappel demandé par iOS : l'appel SIP part maintenant (après enregistrement).
+            PJSIPEngine.shared.placeSystemCall(number: entry.number, uuid: entry.uuid)
+        }
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
@@ -1140,10 +1343,20 @@ final class CallKitManager: NSObject, CXProviderDelegate {
         return entries.values.first { $0.pjsipCallId == pjsipCallId }
     }
 
-    private func makeUpdate(callerId: String) -> CXCallUpdate {
+    /// Identifiant CallKit : le numéro (type "numéro de téléphone", pour rappeler depuis
+    /// le journal des appels et CarPlay), sinon le texte affiché.
+    private func makeHandle(entry: Entry) -> CXHandle {
+        if !entry.number.isEmpty {
+            return CXHandle(type: .phoneNumber, value: entry.number)
+        }
+        let display = entry.callerId.isEmpty ? "Appel entrant" : entry.callerId
+        return CXHandle(type: .generic, value: display)
+    }
+
+    private func makeUpdate(entry: Entry) -> CXCallUpdate {
         let update = CXCallUpdate()
-        let display = callerId.isEmpty ? "Appel entrant" : callerId
-        update.remoteHandle = CXHandle(type: .generic, value: display)
+        let display = entry.callerId.isEmpty ? (entry.number.isEmpty ? "Appel entrant" : entry.number) : entry.callerId
+        update.remoteHandle = makeHandle(entry: entry)
         update.localizedCallerName = display
         update.hasVideo = false
         update.supportsHolding = false
@@ -1171,6 +1384,20 @@ enum CallerNumbers {
         if da.isEmpty || db.isEmpty { return acceptIfUnknown }
         if da == db { return true }
         return da.count >= 9 && db.count >= 9 && da.suffix(9) == db.suffix(9)
+    }
+
+    /// Numéro composable, ou "" : "+33 6 12 34 56 78" -> "+33612345678", "101" -> "101",
+    /// "Jean (101)" -> "101", "anonymous" -> "".
+    static func dialable(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        if let open = trimmed.lastIndex(of: "("), let close = trimmed.lastIndex(of: ")"), open < close {
+            let inner = dialable(String(trimmed[trimmed.index(after: open)..<close]))
+            if !inner.isEmpty { return inner }
+        }
+        let allowed = Set("+0123456789 .-")
+        guard !trimmed.isEmpty, trimmed.allSatisfy({ allowed.contains($0) }) else { return "" }
+        let cleaned = trimmed.filter { $0 == "+" || ($0.isASCII && $0.isNumber) }
+        return digits(cleaned).isEmpty ? "" : cleaned
     }
 }
 

@@ -49,6 +49,19 @@ class AppDelegate: FlutterAppDelegate, PKPushRegistryDelegate {
     return result
   }
 
+  /// Rappel depuis le journal des appels / CarPlay (INStartCallIntent) quand iOS le
+  /// transmet à l'app et non à sa scène (ex. app lancée en arrière-plan).
+  override func application(
+    _ application: UIApplication,
+    continue userActivity: NSUserActivity,
+    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
+  ) -> Bool {
+    if CallKitManager.shared.handleStartCallActivity(userActivity) {
+      return true
+    }
+    return super.application(application, continue: userActivity, restorationHandler: restorationHandler)
+  }
+
   /// Doit rester référencé : un PKPushRegistry libéré ne délivre plus aucun push.
   private var voipRegistry: PKPushRegistry?
 

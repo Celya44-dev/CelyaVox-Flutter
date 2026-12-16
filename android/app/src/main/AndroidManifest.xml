@@ -94,6 +94,11 @@
             </intent-filter>
         </service>
 
+        <!-- Boutons Refuser / Raccrocher de la notification d'appel (CallNotification). -->
+        <receiver
+            android:name=".CallActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".VoipForegroundService"
             android:exported="false"

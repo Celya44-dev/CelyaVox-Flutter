@@ -41,6 +41,11 @@ sealed class VoipEvent {
         return OutgoingCallEvent(
           callId: map['callId'] as String? ?? '',
         );
+      case 'system_outgoing_call':
+        return SystemOutgoingCallEvent(
+          callId: map['callId'] as String? ?? '',
+          callerNumber: map['callerNumber'] as String? ?? '',
+        );
       case 'call_ringing':
         return CallRingingEvent(
           callId: map['callId'] as String? ?? '',
@@ -124,6 +129,15 @@ class OutgoingCallEvent extends VoipEvent {
   final String callId;
 
   const OutgoingCallEvent({required this.callId});
+}
+
+/// Appel sortant lancé par le système (iOS : rappel depuis le journal des appels ou
+/// CarPlay), sans passer par le clavier de l'app.
+class SystemOutgoingCallEvent extends VoipEvent {
+  final String callId;
+  final String callerNumber;
+
+  const SystemOutgoingCallEvent({required this.callId, required this.callerNumber});
 }
 
 class CallRingingEvent extends VoipEvent {

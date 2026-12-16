@@ -86,6 +86,10 @@
 	<string>L'accès au calendrier est nécessaire</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>L'accès à la reconnaissance vocale est nécessaire</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INStartCallIntent</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

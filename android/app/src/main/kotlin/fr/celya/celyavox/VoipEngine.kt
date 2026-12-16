@@ -379,6 +379,11 @@ class VoipEngine(
                 )
                 return
             }
+            // Appel passé par Telecom : c'est la connexion (VoipConnection) qui sonne déjà.
+            if (VoipConnectionService.isAnyRinging()) {
+                Log.i(TAG, ">>> INCOMING ringtone skipped: Telecom connection is ringing")
+                return
+            }
             // Play ringtone for incoming calls
             Log.i(TAG, ">>> Playing INCOMING ringtone")
             startIncomingRingtone()
@@ -556,7 +561,25 @@ class VoipEngine(
         }
     }
 
+    /**
+     * Coupe uniquement la sonnerie d'appel entrant jouée par l'appli (pas la tonalité
+     * d'un appel sortant) : la connexion Telecom prend le relais pour sonner.
+     */
+    fun stopIncomingRingtoneOnly() {
+        try {
+            incomingRingtone?.isLooping = false
+            incomingRingtone?.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error stopping incoming ringtone: ${e.message}")
+        }
+        incomingRingtone = null
+        incomingVibrator?.cancel()
+        incomingVibrator = null
+    }
+
     fun stopInAppRinging() {
+        // Sonnerie de la connexion Telecom (appel entrant passé par le système).
+        VoipConnectionService.silenceRinging(null)
         // Stop incoming ringtone (disable looping first to ensure it stops immediately)
         if (incomingRingtone != null) {
             try {
@@ -653,7 +676,7 @@ class VoipEngine(
                     // Always notify Flutter about the incoming call
                     incomingCall(message, callerId)
                     
-                    val ok = VoipConnectionService.startIncomingCall(ctx, message, callerId)
+                    val ok = VoipConnectionService.startIncomingCall(ctx, message, callerId, callerInfo.number)
                     if (!ok) {
                         val now = System.currentTimeMillis()
                         val recentLaunch = now - CallActivity.lastLaunchAtMs < 10000L
@@ -714,7 +737,9 @@ class VoipEngine(
                         sipEngine.refreshAudio()
                     }
                 }
-                VoipConnectionService.markCallActive(message)
+                appContext?.let { ctx ->
+                    VoipConnectionService.markCallActive(ctx, message, callerInfoMap[message]?.display)
+                }
                 // Reset FCM wakeup flag since call is now accepted and active
                 VoipFirebaseService.setFcmWakeup(false)
                 callConnected(message)
@@ -723,7 +748,7 @@ class VoipEngine(
                 val parts = message.split("|", limit = 2)
                 val callId = parts.firstOrNull().orEmpty()
                 val reason = parts.getOrNull(1)
-                VoipConnectionService.markCallEnded(callId)
+                appContext?.let { ctx -> VoipConnectionService.markCallEnded(ctx, callId) }
                 callEnded(callId, reason)
             }
             "call_quality" -> {
@@ -981,6 +1006,11 @@ class VoipEngine(
         @JvmStatic
         fun stopRinging() {
             instance?.stopInAppRinging()
+        }
+
+        @JvmStatic
+        fun stopIncomingRingtone() {
+            instance?.stopIncomingRingtoneOnly()
         }
 
         /**

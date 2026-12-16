@@ -72,6 +72,12 @@ class CallActivity : AppCompatActivity() {
                     stopRinging()
                     finish()
                 }
+                VoipConnectionService.ACTION_CALL_ANSWERED -> {
+                    // Décroché ailleurs (Android Auto, casque...) : l'écran d'appel n'a plus lieu d'être.
+                    Log.i(TAG, "Received ACTION_CALL_ANSWERED; closing CallActivity")
+                    stopRinging()
+                    finish()
+                }
             }
         }
     }
@@ -86,6 +92,11 @@ class CallActivity : AppCompatActivity() {
         applyLockScreenFlags()
         applySystemBars()
         setContentView(buildContentView())
+        if (intent?.getBooleanExtra(EXTRA_AUTO_ANSWER, false) == true && currentCallId.isNotBlank()) {
+            // Bouton "Répondre" de la notification d'appel.
+            tryAcceptAndOpenMain(currentCallId)
+            return
+        }
         startRinging()
     }
 
@@ -98,6 +109,14 @@ class CallActivity : AppCompatActivity() {
             TAG,
             "onNewIntent received: prevCallId=$currentCallId nextCallId=$nextCallId prevCallerId=$currentCallerId nextCallerId=$nextCallerId"
         )
+        val autoAnswer = intent.getBooleanExtra(EXTRA_AUTO_ANSWER, false)
+        if (autoAnswer && nextCallId.isNotEmpty()) {
+            // Bouton "Répondre" de la notification alors que l'écran d'appel est déjà ouvert.
+            currentCallId = nextCallId
+            stopRinging()
+            tryAcceptAndOpenMain(nextCallId)
+            return
+        }
         if (nextCallId.isNotEmpty() && nextCallId == currentCallId) {
             Log.i(TAG, "onNewIntent duplicate callId=$nextCallId ignored")
             return
@@ -148,6 +167,7 @@ class CallActivity : AppCompatActivity() {
         val filter = IntentFilter().apply {
             addAction(VoipEngine.ACTION_CALL_ENDED)
             addAction(VoipEngine.ACTION_CALL_TERMINATE_REQUESTED)
+            addAction(VoipConnectionService.ACTION_CALL_ANSWERED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(callEndedReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -451,6 +471,8 @@ class CallActivity : AppCompatActivity() {
         if (hasNativeCallId) {
             Log.i(TAG, "Hangup clicked, ending callId=$callId")
             stopRinging()
+            VoipConnectionService.silenceRinging(callId)
+            CallNotification.cancel(applicationContext)
             val ok = PjsipEngine.instance.hangupCall(callId)
             Log.i(TAG, "Hangup action result callId=$callId ok=$ok")
             sendBroadcast(
@@ -468,6 +490,11 @@ class CallActivity : AppCompatActivity() {
 
     private fun startRinging() {
         if (isRinging) {
+            return
+        }
+        // Appel passé par Telecom : la connexion (VoipConnection) sonne déjà.
+        if (VoipConnectionService.isRinging(currentCallId)) {
+            Log.i(TAG, "Ringing handled by Telecom connection callId=$currentCallId")
             return
         }
         isRinging = true
@@ -600,6 +627,7 @@ class CallActivity : AppCompatActivity() {
 
     private fun tryAcceptAndOpenMain(callId: String) {
         Log.i(TAG, "Accept clicked, accepting callId=$callId")
+        VoipConnectionService.silenceRinging(callId)
         // Même préparation audio que depuis l'app (mode communication, routage, focus) :
         // l'écran d'appel avait mis le mode normal pour la sonnerie.
         val ok = VoipEngine.acceptIncomingCall(applicationContext, callId)
@@ -662,5 +690,7 @@ class CallActivity : AppCompatActivity() {
         var lastLaunchAtMs: Long = 0L
         const val EXTRA_CALL_ID = "callId"
         const val EXTRA_CALLER_ID = "callerId"
+        /** Ouvert par le bouton "Répondre" de la notification d'appel : décroche aussitôt. */
+        const val EXTRA_AUTO_ANSWER = "autoAnswer"
     }
 }
