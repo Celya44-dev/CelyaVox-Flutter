@@ -42,6 +42,7 @@ object TelecomCalls {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile private var callsManager: CallsManager? = null
+    @Volatile private var appContext: Context? = null
 
     private class Call(
         val callId: String,
@@ -67,6 +68,7 @@ object TelecomCalls {
 
     /** Déclare l'app à Android comme appli d'appels VoIP. Sans effet si déjà fait. */
     fun init(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
         if (callsManager != null) return
         if (!canManageOwnCalls(context)) {
             Log.w(TAG, "MANAGE_OWN_CALLS not granted; Telecom integration disabled")
@@ -122,6 +124,10 @@ object TelecomCalls {
         IncomingRinger.stop(callId)
         val call = calls[callId] ?: return
         call.answerRequested = true
+        // Même cas depuis la notification ou l'écran d'appel : plus de notification "entrant".
+        appContext?.let { ctx ->
+            if (!call.ended) VoipForegroundService.showOngoing(ctx, call.callId, call.display, call.connected)
+        }
         scope.launch { answerInTelecom(call) }
     }
 
@@ -295,9 +301,20 @@ object TelecomCalls {
         IncomingRinger.stop(call.callId)
         call.active = true
         call.answerRequested = true
+        // Tout de suite, avant l'accept SIP (~1 s avec la préparation audio) : sinon, l'écran
+        // d'appel fermé, la notification "appel entrant" réapparaît sur l'écran verrouillé.
+        leaveIncomingUi(ctx, call)
         val ok = VoipEngine.acceptIncomingCallFromSystem(ctx, call.callId)
         Log.i(TAG, "SIP accept from system callId=${call.callId} ok=$ok")
-        // L'écran d'appel encore ouvert se ferme.
+    }
+
+    /**
+     * Appel décroché : la notification passe en "appel en cours" (sans écran plein écran
+     * ni bouton Répondre) et l'écran d'appel encore ouvert se ferme.
+     */
+    private fun leaveIncomingUi(ctx: Context, call: Call) {
+        if (call.ended) return
+        VoipForegroundService.showOngoing(ctx, call.callId, call.display, call.connected)
         ctx.sendBroadcast(Intent(ACTION_CALL_ANSWERED).setPackage(ctx.packageName))
     }
 

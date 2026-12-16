@@ -136,7 +136,10 @@ class VoipEngine(
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to broadcast ACTION_CALL_TERMINATE_REQUESTED", e)
             }
-            try {
+            // Aucun appel SIP à raccrocher (déjà terminé) : ne pas relancer MainActivity.
+            // Sa pause / reprise enverrait un unregister (plus d'appel pour le différer)
+            // en concurrence avec le register de la reprise : compte laissé non enregistré.
+            if (ok) try {
                 ctx.startActivity(
                     Intent(ctx, MainActivity::class.java).apply {
                         action = ACTION_CALL_TERMINATE_REQUESTED
@@ -874,6 +877,13 @@ class VoipEngine(
             // elle y reste (le broadcast ACTION_CALL_ENDED renvoie aussi en arrière-plan une
             // MainActivity ouverte sur l'écran verrouillé pour l'appel). L'unregister est
             // géré par PjsipEngine dès réception de call_ended.
+        }
+        // call_connected mis de côté (Flutter non à l'écoute, ex. décroché à l'oreillette en
+        // veille) : l'appel est fini, il ne doit plus être rejoué à l'ouverture de l'app
+        // (sinon page "communication en cours" sans communication).
+        if (pendingConnectedCallId == callId) {
+            Log.i(TAG, "Dropping pending call_connected for ended call callId=$callId")
+            pendingConnectedCallId = null
         }
         // Clean up stored CallerID
         callerInfoMap.remove(callId)

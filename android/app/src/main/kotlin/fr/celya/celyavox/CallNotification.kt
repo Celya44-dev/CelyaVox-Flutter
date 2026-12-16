@@ -41,12 +41,9 @@ object CallNotification {
             callActivityIntent(ctx, callId, callerDisplay, autoAnswer = false),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val answerIntent = PendingIntent.getActivity(
-            ctx,
-            REQ_ANSWER,
-            callActivityIntent(ctx, callId, callerDisplay, autoAnswer = true),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        // Répondre passe par un récepteur, pas par un écran : une action de notification qui
+        // ouvre un écran exige le déverrouillage du téléphone.
+        val answerIntent = CallActionReceiver.pendingIntent(ctx, CallActionReceiver.ACTION_ANSWER, callId)
         val declineIntent = CallActionReceiver.pendingIntent(ctx, CallActionReceiver.ACTION_DECLINE, callId)
         val person = Person.Builder().setName(caller).setImportant(true).build()
         return Notification.Builder(ctx, INCOMING_CHANNEL_ID)
@@ -191,6 +188,5 @@ object CallNotification {
     }
 
     private const val REQ_FULL_SCREEN = 3001
-    private const val REQ_ANSWER = 3002
     private const val REQ_OPEN_APP = 3003
 }
