@@ -85,14 +85,8 @@
             </intent-filter>
         </service>
 
-        <service
-            android:name=".VoipConnectionService"
-            android:exported="true"
-            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
-            <intent-filter>
-                <action android:name="android.telecom.ConnectionService" />
-            </intent-filter>
-        </service>
+        <!-- Appels déclarés à Android par Jetpack Core-Telecom (TelecomCalls) : la
+             bibliothèque fournit elle-même son service Telecom. -->
 
         <!-- Boutons Refuser / Raccrocher de la notification d'appel (CallNotification). -->
         <receiver

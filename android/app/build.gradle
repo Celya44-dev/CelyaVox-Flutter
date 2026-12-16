@@ -116,6 +116,10 @@ dependencies {
     implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.20"
     implementation "androidx.appcompat:appcompat:1.7.0"
     implementation "androidx.security:security-crypto:1.1.0-alpha06"
+    // Appels déclarés à Android (Android Auto, Bluetooth, montres) : CallsManager.
+    // 1.0.0 : compilée avec Kotlin 1.8 (les versions suivantes exigent Kotlin 2.x).
+    implementation "androidx.core:core-telecom:1.0.0"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
     implementation platform("com.google.firebase:firebase-bom:33.2.0")
     implementation "com.google.firebase:firebase-messaging"
 }

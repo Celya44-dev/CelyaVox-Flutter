@@ -20,6 +20,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.telecom.DisconnectCause
 import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
@@ -71,8 +72,8 @@ class VoipEngine(
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
-        // Registration can fail if MANAGE_OWN_CALLS role/permission is not granted; keep app alive.
-        VoipConnectionService.registerSelfManaged(appContext!!)
+        // Déclare l'app à Android comme appli d'appels VoIP (Android Auto, Bluetooth...).
+        TelecomCalls.init(appContext!!)
         val ok = sipEngine.init()
         if (!ok) {
             Log.e(TAG, "PJSIP init failed (native lib missing or init error); continuing without SIP")
@@ -102,11 +103,22 @@ class VoipEngine(
 
     fun startCall(callee: String): Int {
         Log.i(TAG, "VoipEngine.startCall callee=$callee")
-        // Initialize audio for outgoing calls (similar to incoming calls in VoipConnection.startAudio())
-        initCallAudio()
+        val ctx = appContext
+        // Appel déclaré à Android : c'est lui qui choisit la sortie audio (voiture, casque...).
+        val telecom = TelecomCalls.isAvailable()
+        if (ctx != null) prepareCallAudio(ctx, routeAudio = !telecom)
         // Activate real audio devices in PJSIP (was using null audio at app startup)
         refreshAudio()
-        return sipEngine.makeCall(callee)
+        val callId = sipEngine.makeCall(callee)
+        if (ctx != null && callId >= 0 && telecom) {
+            val number = callee.removePrefix("sip:").substringBefore("@")
+            TelecomCalls.startOutgoing(ctx, callId.toString(), number) {
+                // Refusé par Android : l'app route l'audio elle-même, comme avant.
+                Log.w(TAG, "Outgoing call $callId not accepted by Telecom; routing audio in app")
+                CallAudioRouter.routeDefault(ctx)
+            }
+        }
+        return callId
     }
 
     fun endCall(callId: String): Boolean {
@@ -143,8 +155,9 @@ class VoipEngine(
 
     fun acceptCall(callId: String) {
         Log.i(TAG, "VoipEngine.acceptCall callId=$callId")
+        TelecomCalls.answeredByApp(callId)
         // Initialize audio for incoming calls (same as for outgoing calls)
-        initCallAudio()
+        appContext?.let { prepareCallAudio(it, routeAudio = !TelecomCalls.hasCall(callId)) }
         // Activate real audio devices in PJSIP
         refreshAudio()
         val ok = sipEngine.acceptCall(callId)
@@ -174,16 +187,16 @@ class VoipEngine(
         return status
     }
 
-    private fun initCallAudio() {
-        val ctx = appContext ?: return
-        prepareCallAudio(ctx)
-    }
-
     fun setSpeakerphone(enabled: Boolean) {
         val ctx = appContext ?: return
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         
         Log.i(TAG, ">>> setSpeakerphone($enabled) BEGIN")
+        // Appel déclaré à Android : la sortie audio se demande à Telecom.
+        if (TelecomCalls.requestSpeaker(enabled)) {
+            Log.i(TAG, ">>> setSpeakerphone($enabled) requested from Telecom")
+            return
+        }
         logAudioState(audioManager, "BEFORE setSpeakerphone($enabled)")
         
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -200,6 +213,8 @@ class VoipEngine(
 
     fun setBluetooth(enabled: Boolean) {
         val ctx = appContext ?: return
+        // Appel déclaré à Android : la sortie audio se demande à Telecom.
+        if (TelecomCalls.requestBluetooth(enabled)) return
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         if (enabled) {
@@ -379,8 +394,8 @@ class VoipEngine(
                 )
                 return
             }
-            // Appel passé par Telecom : c'est la connexion (VoipConnection) qui sonne déjà.
-            if (VoipConnectionService.isAnyRinging()) {
+            // Appel déclaré à Android : IncomingRinger sonne déjà.
+            if (IncomingRinger.isAnyRinging()) {
                 Log.i(TAG, ">>> INCOMING ringtone skipped: Telecom connection is ringing")
                 return
             }
@@ -578,8 +593,8 @@ class VoipEngine(
     }
 
     fun stopInAppRinging() {
-        // Sonnerie de la connexion Telecom (appel entrant passé par le système).
-        VoipConnectionService.silenceRinging(null)
+        // Sonnerie d'un appel entrant déclaré à Android.
+        IncomingRinger.stop(null)
         // Stop incoming ringtone (disable looping first to ensure it stops immediately)
         if (incomingRingtone != null) {
             try {
@@ -668,7 +683,6 @@ class VoipEngine(
                     return
                 }
                 
-                VoipForegroundService.cancelNoInviteTimeout()
                 if (ctx != null) {
                     val callerId = callerInfo.display
                     Log.i(TAG, "INCOMING_CALL: callId=$message, caller=$callerInfo")
@@ -676,32 +690,13 @@ class VoipEngine(
                     // Always notify Flutter about the incoming call
                     incomingCall(message, callerId)
                     
-                    val ok = VoipConnectionService.startIncomingCall(ctx, message, callerId, callerInfo.number)
+                    // Appel déclaré à Android (Android Auto, Bluetooth...). Si Android ne peut
+                    // pas le prendre, l'app le présente elle-même, comme avant.
+                    val ok = TelecomCalls.startIncoming(ctx, message, callerId, callerInfo.number) {
+                        presentIncomingWithoutTelecom(ctx, message, callerId)
+                    }
                     if (!ok) {
-                        val now = System.currentTimeMillis()
-                        val recentLaunch = now - CallActivity.lastLaunchAtMs < 10000L
-                        if (CallActivity.isVisible) {
-                            if (message.isNotBlank() && CallActivity.visibleCallId != message) {
-                                startIncomingCallActivity(ctx, message, callerId)
-                            }
-                            return
-                        }
-                        if (recentLaunch) {
-                            startIncomingCallActivity(ctx, message, callerId)
-                            return
-                        }
-                        if (isAppInForeground(ctx) && !CallActivity.isVisible) {
-                            incomingCall(message, callerId)
-                            return
-                        }
-                        if (CallActivity.isVisible) {
-                            return
-                        }
-                        val launched = startIncomingCallActivity(ctx, message, callerId)
-                        if (!launched) {
-                            incomingCall(message, callerId)
-                        }
-                    } else {
+                        presentIncomingWithoutTelecom(ctx, message, callerId)
                     }
                 } else {
                     Log.w(TAG, "appContext is null, cannot process incoming call")
@@ -733,13 +728,11 @@ class VoipEngine(
                     val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                     if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                         Log.w(TAG, "call_connected with audio mode ${audioManager.mode}; restoring communication mode")
-                        prepareCallAudio(ctx)
+                        prepareCallAudio(ctx, routeAudio = !TelecomCalls.hasCall(message))
                         sipEngine.refreshAudio()
                     }
                 }
-                appContext?.let { ctx ->
-                    VoipConnectionService.markCallActive(ctx, message, callerInfoMap[message]?.display)
-                }
+                appContext?.let { ctx -> TelecomCalls.callConnected(ctx, message) }
                 // Reset FCM wakeup flag since call is now accepted and active
                 VoipFirebaseService.setFcmWakeup(false)
                 callConnected(message)
@@ -748,7 +741,6 @@ class VoipEngine(
                 val parts = message.split("|", limit = 2)
                 val callId = parts.firstOrNull().orEmpty()
                 val reason = parts.getOrNull(1)
-                appContext?.let { ctx -> VoipConnectionService.markCallEnded(ctx, callId) }
                 callEnded(callId, reason)
             }
             "call_quality" -> {
@@ -849,6 +841,14 @@ class VoipEngine(
             val wasAnswered = connectedCallIds.remove(callId)
             val rejectedByUser = sipEngine.consumeLocalHangup(callId)
             val unansweredIncoming = wasIncoming && !wasAnswered
+            // Fin de l'appel côté Android (journal, Android Auto) avec la bonne raison.
+            val telecomCause = when {
+                unansweredIncoming && rejectedByUser -> DisconnectCause.REJECTED
+                unansweredIncoming -> DisconnectCause.MISSED
+                rejectedByUser -> DisconnectCause.LOCAL
+                else -> DisconnectCause.REMOTE
+            }
+            TelecomCalls.callEnded(ctx, callId, telecomCause)
             if (connectedCallIds.isEmpty()) {
                 CallAudioRouter.release(ctx)
             }
@@ -893,6 +893,30 @@ class VoipEngine(
                 "type" to "navigate_to_call_history",
             )
         )
+    }
+
+    /** Appel entrant présenté par l'app seule (Android ne l'a pas pris en charge). */
+    private fun presentIncomingWithoutTelecom(ctx: Context, callId: String, callerId: String) {
+        val now = System.currentTimeMillis()
+        val recentLaunch = now - CallActivity.lastLaunchAtMs < 10000L
+        if (CallActivity.isVisible) {
+            if (callId.isNotBlank() && CallActivity.visibleCallId != callId) {
+                startIncomingCallActivity(ctx, callId, callerId)
+            }
+            return
+        }
+        if (recentLaunch) {
+            startIncomingCallActivity(ctx, callId, callerId)
+            return
+        }
+        if (isAppInForeground(ctx)) {
+            incomingCall(callId, callerId)
+            return
+        }
+        val launched = startIncomingCallActivity(ctx, callId, callerId)
+        if (!launched) {
+            incomingCall(callId, callerId)
+        }
     }
 
     private fun startIncomingCallActivity(context: Context, callId: String, callerId: String?): Boolean {
@@ -1019,7 +1043,7 @@ class VoipEngine(
          * en mode normal, Android n'applique pas le traitement "voix" (gain, écho, bruit).
          */
         @JvmStatic
-        fun prepareCallAudio(ctx: Context) {
+        fun prepareCallAudio(ctx: Context, routeAudio: Boolean = true) {
             val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
             Log.i(TAG, ">>> CALL: prepareCallAudio() BEGIN")
@@ -1028,6 +1052,13 @@ class VoipEngine(
             // Set audio mode to communication and unmute microphone
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             audioManager.isMicrophoneMute = false
+            if (!routeAudio) {
+                // Appel déclaré à Android : sortie audio (voiture, casque, écouteur) et focus
+                // audio sont gérés par Telecom. Les forcer ici casserait le son.
+                logAudioState(audioManager, "AFTER prepareCallAudio() (routing by Telecom)")
+                Log.i(TAG, ">>> CALL: prepareCallAudio() END (routing by Telecom)\n")
+                return
+            }
             // Casque Bluetooth connecté → l'appel passe dedans ; sinon écouteur.
             CallAudioRouter.routeDefault(ctx)
 
@@ -1063,7 +1094,16 @@ class VoipEngine(
          */
         @JvmStatic
         fun acceptIncomingCall(ctx: Context, callId: String): Boolean {
-            prepareCallAudio(ctx)
+            TelecomCalls.answeredByApp(callId)
+            prepareCallAudio(ctx, routeAudio = !TelecomCalls.hasCall(callId))
+            PjsipEngine.instance.refreshAudio()
+            return PjsipEngine.instance.acceptCall(callId)
+        }
+
+        /** Décroché depuis Android (Android Auto, casque Bluetooth) : audio géré par Telecom. */
+        @JvmStatic
+        fun acceptIncomingCallFromSystem(ctx: Context, callId: String): Boolean {
+            prepareCallAudio(ctx, routeAudio = false)
             PjsipEngine.instance.refreshAudio()
             return PjsipEngine.instance.acceptCall(callId)
         }

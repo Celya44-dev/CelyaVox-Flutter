@@ -14,7 +14,7 @@ class CallActionReceiver : BroadcastReceiver() {
         Log.i(TAG, "Notification action ${intent.action} callId=$callId")
         when (intent.action) {
             ACTION_DECLINE, ACTION_HANGUP -> {
-                VoipConnectionService.silenceRinging(callId)
+                IncomingRinger.stop(callId)
                 CallNotification.cancel(context)
                 val ok = PjsipEngine.instance.hangupCall(callId)
                 Log.i(TAG, "Hangup from notification callId=$callId ok=$ok")

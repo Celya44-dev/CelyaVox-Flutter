@@ -13,28 +13,28 @@ import android.os.PowerManager
 import android.util.Log
 
 /**
- * Notification d'un appel passé par Telecom (ConnectionService auto-géré).
+ * Notifications d'un appel déclaré à Android (TelecomCalls).
  *
- * - Appel entrant : notification CallStyle "Répondre / Refuser", affichée quand Telecom
- *   appelle Connection.onShowIncomingCallUi(). Téléphone verrouillé ou écran éteint :
- *   l'écran d'appel (CallActivity) s'ouvre en plein écran, comme avant.
- * - Appel en cours : notification permanente avec "Raccrocher".
+ * - Appel entrant : CallStyle "Répondre / Refuser", avec écran d'appel plein écran.
+ * - Appel en cours (entrant décroché ou sortant) : CallStyle "Raccrocher", affichée par le
+ *   service de premier plan VoipForegroundService (pastille d'appel dans la barre d'état).
  *
- * La sonnerie n'est PAS jouée par la notification (canal silencieux) : c'est la
- * connexion Telecom (VoipConnection) qui sonne, selon les réglages du téléphone.
+ * Si Android refuse de démarrer le service, les notifications sont publiées directement
+ * (postIncoming / postOngoingFallback).
+ *
+ * La sonnerie n'est PAS jouée par la notification (canal silencieux) : voir IncomingRinger.
  */
 object CallNotification {
     private const val TAG = "CallNotification"
     private const val INCOMING_CHANNEL_ID = "voip_incoming_call_style"
     private const val ONGOING_CHANNEL_ID = "voip_ongoing_call"
-    private const val NOTIFICATION_ID = 2201
+    const val NOTIFICATION_ID = 2201
 
-    fun showIncoming(ctx: Context, callId: String, callerDisplay: String?) {
-        if (callId.isBlank()) return
-        val manager = ctx.getSystemService(NotificationManager::class.java) ?: return
-        createChannels(manager)
+    // ---- Notifications construites (service de premier plan) ----
+
+    fun buildIncoming(ctx: Context, callId: String, callerDisplay: String?): Notification {
+        createChannels(ctx)
         val caller = callerDisplay?.takeIf { it.isNotBlank() } ?: "Appel entrant"
-
         val fullScreenIntent = PendingIntent.getActivity(
             ctx,
             REQ_FULL_SCREEN,
@@ -48,9 +48,8 @@ object CallNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val declineIntent = CallActionReceiver.pendingIntent(ctx, CallActionReceiver.ACTION_DECLINE, callId)
-
         val person = Person.Builder().setName(caller).setImportant(true).build()
-        val notification = Notification.Builder(ctx, INCOMING_CHANNEL_ID)
+        return Notification.Builder(ctx, INCOMING_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle(caller)
             .setContentText("Appel CelyaVox")
@@ -61,63 +60,88 @@ object CallNotification {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .build()
-        try {
-            manager.notify(NOTIFICATION_ID, notification)
-            Log.i(TAG, "Incoming call notification shown callId=$callId")
-        } catch (e: Exception) {
-            Log.e(TAG, "Unable to show incoming call notification", e)
-        }
-
-        // Téléphone verrouillé ou écran éteint : l'écran d'appel s'ouvre directement, comme
-        // avant (même si l'autorisation "plein écran" a été retirée). Téléphone déverrouillé :
-        // seule la bannière d'appel s'affiche.
-        if (isLockedOrScreenOff(ctx)) {
-            try {
-                ctx.startActivity(callActivityIntent(ctx, callId, callerDisplay, autoAnswer = false))
-            } catch (e: Exception) {
-                Log.w(TAG, "Unable to launch CallActivity over lock screen", e)
-            }
-        }
     }
 
-    fun showOngoing(ctx: Context, callId: String, callerDisplay: String?) {
-        if (callId.isBlank()) return
-        val manager = ctx.getSystemService(NotificationManager::class.java) ?: return
-        createChannels(manager)
+    /** Appel en cours, CallStyle : réservé au service de premier plan. */
+    fun buildOngoing(ctx: Context, callId: String, callerDisplay: String?, connected: Boolean): Notification {
+        createChannels(ctx)
         val caller = callerDisplay?.takeIf { it.isNotBlank() } ?: "Appel en cours"
-        val openApp = PendingIntent.getActivity(
-            ctx,
-            REQ_OPEN_APP,
-            Intent(ctx, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val person = Person.Builder().setName(caller).setImportant(true).build()
         val hangUp = CallActionReceiver.pendingIntent(ctx, CallActionReceiver.ACTION_HANGUP, callId)
-        // Notification classique (pas CallStyle) : Android n'autorise CallStyle que pour un
-        // service de premier plan ou une notification plein écran.
-        val notification = Notification.Builder(ctx, ONGOING_CHANNEL_ID)
+        return Notification.Builder(ctx, ONGOING_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_action_call)
             .setContentTitle(caller)
-            .setContentText("Appel en cours")
-            .setContentIntent(openApp)
-            .addAction(Notification.Action.Builder(null as Icon?, "Raccrocher", hangUp).build())
+            .setContentText(if (connected) "Appel en cours" else "Appel…")
+            .setStyle(Notification.CallStyle.forOngoingCall(person, hangUp))
+            .setContentIntent(openAppIntent(ctx))
             .setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setUsesChronometer(true)
+            .setUsesChronometer(connected)
             .setWhen(System.currentTimeMillis())
             .setOngoing(true)
             .build()
-        try {
-            manager.notify(NOTIFICATION_ID, notification)
-        } catch (e: Exception) {
-            Log.e(TAG, "Unable to show ongoing call notification", e)
-        }
+    }
+
+    // ---- Notifications publiées directement (service refusé par Android) ----
+
+    fun postIncoming(ctx: Context, callId: String, callerDisplay: String?) {
+        notify(ctx, buildIncoming(ctx, callId, callerDisplay))
+    }
+
+    /** Appel en cours sans service de premier plan : notification classique (pas CallStyle). */
+    fun postOngoingFallback(ctx: Context, callId: String, callerDisplay: String?, connected: Boolean) {
+        createChannels(ctx)
+        val caller = callerDisplay?.takeIf { it.isNotBlank() } ?: "Appel en cours"
+        val hangUp = CallActionReceiver.pendingIntent(ctx, CallActionReceiver.ACTION_HANGUP, callId)
+        val notification = Notification.Builder(ctx, ONGOING_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.sym_action_call)
+            .setContentTitle(caller)
+            .setContentText(if (connected) "Appel en cours" else "Appel…")
+            .setContentIntent(openAppIntent(ctx))
+            .addAction(Notification.Action.Builder(null as Icon?, "Raccrocher", hangUp).build())
+            .setCategory(Notification.CATEGORY_CALL)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setUsesChronometer(connected)
+            .setWhen(System.currentTimeMillis())
+            .setOngoing(true)
+            .build()
+        notify(ctx, notification)
     }
 
     fun cancel(ctx: Context) {
         ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
     }
+
+    /**
+     * Téléphone verrouillé ou écran éteint : l'écran d'appel s'ouvre directement, comme
+     * avant (même si l'autorisation "plein écran" a été retirée). Téléphone déverrouillé :
+     * seule la bannière d'appel s'affiche.
+     */
+    fun launchCallScreenIfLocked(ctx: Context, callId: String, callerDisplay: String?) {
+        if (!isLockedOrScreenOff(ctx)) return
+        try {
+            ctx.startActivity(callActivityIntent(ctx, callId, callerDisplay, autoAnswer = false))
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to launch CallActivity over lock screen", e)
+        }
+    }
+
+    private fun notify(ctx: Context, notification: Notification) {
+        try {
+            ctx.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to post call notification", e)
+        }
+    }
+
+    private fun openAppIntent(ctx: Context): PendingIntent = PendingIntent.getActivity(
+        ctx,
+        REQ_OPEN_APP,
+        Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     private fun callActivityIntent(
         ctx: Context,
@@ -139,7 +163,8 @@ object CallNotification {
         return keyguard?.isKeyguardLocked == true || power?.isInteractive == false
     }
 
-    private fun createChannels(manager: NotificationManager) {
+    private fun createChannels(ctx: Context) {
+        val manager = ctx.getSystemService(NotificationManager::class.java) ?: return
         val incoming = NotificationChannel(
             INCOMING_CHANNEL_ID,
             "Appels entrants",

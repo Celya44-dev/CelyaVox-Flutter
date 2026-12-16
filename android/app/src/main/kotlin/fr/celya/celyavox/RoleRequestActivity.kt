@@ -16,7 +16,7 @@ class RoleRequestActivity : AppCompatActivity() {
             val held = roleManager.isRoleHeld(ROLE_SELF_MANAGED_CALLS)
             Log.i(TAG, "ROLE_SELF_MANAGED_CALLS granted=$held")
             if (held) {
-                VoipConnectionService.registerSelfManaged(this)
+                TelecomCalls.init(this)
             }
         }
         finish()
@@ -35,7 +35,7 @@ class RoleRequestActivity : AppCompatActivity() {
         }
         if (roleManager.isRoleHeld(ROLE_SELF_MANAGED_CALLS)) {
             Log.i(TAG, "ROLE_SELF_MANAGED_CALLS already granted")
-            VoipConnectionService.registerSelfManaged(this)
+            TelecomCalls.init(this)
             finish()
             return
         }

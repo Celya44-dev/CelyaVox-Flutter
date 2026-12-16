@@ -132,7 +132,7 @@ class MainActivity : FlutterActivity() {
             val roleManager = getSystemService(RoleManager::class.java)
             val held = roleManager.isRoleHeld(ROLE_SELF_MANAGED_CALLS)
             if (held) {
-                VoipConnectionService.registerSelfManaged(this)
+                TelecomCalls.init(this)
             } else {
                 Log.w(TAG, "User denied or didn't grant role")
             }
@@ -250,7 +250,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         if (roleManager.isRoleHeld(ROLE_SELF_MANAGED_CALLS)) {
-            VoipConnectionService.registerSelfManaged(this)
+            TelecomCalls.init(this)
             return
         }
         val intent = roleManager.createRequestRoleIntent(ROLE_SELF_MANAGED_CALLS)

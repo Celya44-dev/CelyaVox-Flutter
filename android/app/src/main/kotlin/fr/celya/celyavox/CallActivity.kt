@@ -72,7 +72,7 @@ class CallActivity : AppCompatActivity() {
                     stopRinging()
                     finish()
                 }
-                VoipConnectionService.ACTION_CALL_ANSWERED -> {
+                TelecomCalls.ACTION_CALL_ANSWERED -> {
                     // Décroché ailleurs (Android Auto, casque...) : l'écran d'appel n'a plus lieu d'être.
                     Log.i(TAG, "Received ACTION_CALL_ANSWERED; closing CallActivity")
                     stopRinging()
@@ -167,7 +167,7 @@ class CallActivity : AppCompatActivity() {
         val filter = IntentFilter().apply {
             addAction(VoipEngine.ACTION_CALL_ENDED)
             addAction(VoipEngine.ACTION_CALL_TERMINATE_REQUESTED)
-            addAction(VoipConnectionService.ACTION_CALL_ANSWERED)
+            addAction(TelecomCalls.ACTION_CALL_ANSWERED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(callEndedReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -471,7 +471,7 @@ class CallActivity : AppCompatActivity() {
         if (hasNativeCallId) {
             Log.i(TAG, "Hangup clicked, ending callId=$callId")
             stopRinging()
-            VoipConnectionService.silenceRinging(callId)
+            IncomingRinger.stop(callId)
             CallNotification.cancel(applicationContext)
             val ok = PjsipEngine.instance.hangupCall(callId)
             Log.i(TAG, "Hangup action result callId=$callId ok=$ok")
@@ -492,8 +492,8 @@ class CallActivity : AppCompatActivity() {
         if (isRinging) {
             return
         }
-        // Appel passé par Telecom : la connexion (VoipConnection) sonne déjà.
-        if (VoipConnectionService.isRinging(currentCallId)) {
+        // Appel déclaré à Android : IncomingRinger sonne déjà.
+        if (IncomingRinger.isRinging(currentCallId)) {
             Log.i(TAG, "Ringing handled by Telecom connection callId=$currentCallId")
             return
         }
@@ -627,7 +627,7 @@ class CallActivity : AppCompatActivity() {
 
     private fun tryAcceptAndOpenMain(callId: String) {
         Log.i(TAG, "Accept clicked, accepting callId=$callId")
-        VoipConnectionService.silenceRinging(callId)
+        IncomingRinger.stop(callId)
         // Même préparation audio que depuis l'app (mode communication, routage, focus) :
         // l'écran d'appel avait mis le mode normal pour la sonnerie.
         val ok = VoipEngine.acceptIncomingCall(applicationContext, callId)
