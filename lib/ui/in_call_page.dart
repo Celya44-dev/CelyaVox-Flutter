@@ -60,6 +60,21 @@ class _InCallPageState extends State<InCallPage> {
   void initState() {
     super.initState();
     _activeCallerId = widget.callerId;
+    // Page empilée pendant que l'app était en arrière-plan (ex. décroché puis raccroché à
+    // l'oreillette, téléphone en veille) : elle n'est construite qu'au retour au premier
+    // plan et n'a pas écouté le call_ended. Appel déjà terminé : retour au clavier.
+    // (Appel sortant exclu : la page peut s'ouvrir avant le premier évènement de l'appel.)
+    if (!widget.isOutgoing && !VoipEvents.isCallActive(widget.callId)) {
+      AppLogger.instance.log('>>> InCallPage: call ${widget.callId} already ended; back to dialpad');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => DialpadPage(engine: widget.engine)),
+          (_) => false,
+        );
+      });
+      return;
+    }
     // Appel entrant : cette page s'ouvre une fois décroché, l'appel est déjà connecté.
     if (!widget.isOutgoing) _startDuration();
     // Si l'écran a été ouvert sans réservation (ex. chemin non prévu), on réserve quand même.
