@@ -1,6 +1,6 @@
 name: celyavox_flutter
 description: Placeholder Flutter VoIP app.
-version: 1.0.4+7
+version: 1.0.5+8
 publish_to: 'none'
 
 environment:
